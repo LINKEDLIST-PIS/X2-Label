@@ -4,7 +4,7 @@ import { X2Printer } from "./printer.js";
 import { parseCsv, placeholders } from "./csv.js";
 import {
   LABEL_PRESETS, MAX_WIDTH_MM, FONTS, newDoc, labelDots, makeObject, sanitizeForStorage, validateDoc,
-  ug1Objects, newId,
+  ug1Objects, newId, alignDelta, ALIGN_MARGIN,
 } from "./doc.js";
 import { renderDoc, preloadImages, loadImage, canvasToMask, maskToCanvas } from "./render.js";
 
@@ -18,7 +18,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { log("저장 실패: " + e.message, true); return false; } },
 };
 
-const settings = Object.assign({ density: 3, zoom: 2, offsets: {} }, store.get(KEY.settings, {}));
+const settings = Object.assign({ density: 3, zoom: 2, offsets: {}, alignMargin: true }, store.get(KEY.settings, {}));
 const saveSettings = () => store.set(KEY.settings, settings);
 
 const state = {
@@ -358,16 +358,43 @@ function renderProps() {
   if (err) h += `<p class="sens">오류: ${escapeHtml(err)}</p>`;
   const used = placeholders(o.text ?? o.value ?? "");
   if (used.length) h += `<p class="hint">CSV 열: ${used.map(escapeHtml).join(", ")}</p>`;
+  h += `<h3 class="subhead">라벨 기준 정렬</h3>
+    <div class="align-grid">
+      <button data-align="left" title="왼쪽">⇤ 왼쪽</button>
+      <button data-align="hcenter" title="가로 가운데">↔ 가운데</button>
+      <button data-align="right" title="오른쪽">오른쪽 ⇥</button>
+      <button data-align="top" title="위">⤒ 위</button>
+      <button data-align="vcenter" title="세로 가운데">↕ 가운데</button>
+      <button data-align="bottom" title="아래">⤓ 아래</button>
+    </div>
+    <label class="small"><input type="checkbox" data-setting="alignMargin" ${settings.alignMargin ? "checked" : ""}>
+      가장자리 정렬 시 2 mm 여백 두기</label>`;
   h += `<div class="props-actions">
       <button data-action="up" title="앞으로">▲</button><button data-action="down" title="뒤로">▼</button>
       <button data-action="dup" title="복제 (Ctrl+D)">복제</button><button data-action="del" title="삭제 (Delete)">삭제</button></div>`;
   el.innerHTML = h;
 }
 
+/** 선택한 객체를 라벨 기준으로 정렬 (실제로 그려진 크기 기준) */
+function alignSelected(kind) {
+  const o = state.selected && obj(state.selected);
+  const b = o && state.render?.boxes.get(o.id);
+  if (!b) return;
+  const { dx, dy } = alignDelta(b, labelDots(state.doc), kind, settings.alignMargin ? ALIGN_MARGIN : 0);
+  o.x += dx;
+  o.y += dy;
+  changed({ props: true });
+}
+
 function initProps() {
   const el = $("props");
   el.addEventListener("input", (e) => {
     const t = e.target;
+    if (t.dataset.setting) {
+      settings[t.dataset.setting] = t.checked;
+      saveSettings();
+      return;
+    }
     const prop = t.dataset.prop;
     const o = state.selected && obj(state.selected);
     if (!prop || !o) return;
@@ -375,6 +402,8 @@ function initProps() {
     changed();
   });
   el.addEventListener("click", (e) => {
+    const align = e.target.closest?.("[data-align]")?.dataset.align;
+    if (align) return alignSelected(align);
     const a = e.target.dataset?.action;
     const o = state.selected && obj(state.selected);
     if (!a || !o) return;

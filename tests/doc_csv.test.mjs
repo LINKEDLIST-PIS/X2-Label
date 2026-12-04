@@ -3,7 +3,22 @@ import assert from "node:assert/strict";
 import { parseCsv, fillTemplate, placeholders } from "../js/csv.js";
 import {
   newDoc, makeObject, sanitizeForStorage, validateDoc, parseUG1, ug1Objects, floydSteinberg, thresholdMask, rgbaToGray, labelDots,
+  alignDelta, ALIGN_MARGIN,
 } from "../js/doc.js";
+
+test("정렬: 실제 그려진 영역 기준, 가장자리는 여백 적용, 가운데는 여백 무시", () => {
+  const label = { width: 320, height: 240 };
+  const box = { x: 50, y: 30, w: 100, h: 40 };
+  const at = (kind, m = 0) => { const d = alignDelta(box, label, kind, m); return { x: box.x + d.dx, y: box.y + d.dy }; };
+  assert.deepEqual(at("left"), { x: 0, y: 30 });
+  assert.deepEqual(at("left", ALIGN_MARGIN), { x: 16, y: 30 });
+  assert.deepEqual(at("right", ALIGN_MARGIN), { x: 320 - 16 - 100, y: 30 });
+  assert.deepEqual(at("hcenter", ALIGN_MARGIN), { x: 110, y: 30 });
+  assert.deepEqual(at("top", ALIGN_MARGIN), { x: 50, y: 16 });
+  assert.deepEqual(at("bottom"), { x: 50, y: 200 });
+  assert.deepEqual(at("vcenter"), { x: 50, y: 100 });
+  assert.throws(() => alignDelta(box, label, "diagonal"));
+});
 
 test("CSV: 따옴표, 따옴표 안 쉼표/줄바꿈, \"\" 이스케이프, BOM, CRLF", () => {
   const text = "﻿이름,코드,메모\r\n사과,A01,\"빨강, 작음\"\r\n\"배\",B02,\"두 줄\n메모\"\r\n\"따옴표 \"\"표시\"\"\",C03,\r\n";

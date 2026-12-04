@@ -69,6 +69,27 @@ export function validateDoc(d) {
   return { version: 1, label: { w, h }, objects: d.objects.map((o) => ({ ...o, id: o.id || newId() })) };
 }
 
+// ------------------------------------------------------------------ 정렬
+/** 정렬 기본 여백: 2 mm (프린터 위치 오차 ±0.5 mm 를 흡수) */
+export const ALIGN_MARGIN = 2 * DOTS_PER_MM;
+
+/**
+ * 객체를 라벨 기준으로 정렬할 때 옮길 양 (도트).
+ * box: 실제로 그려진 영역 {x, y, w, h}, kind: left|hcenter|right|top|vcenter|bottom
+ * margin: left/right/top/bottom 에 둘 여백 (가운데 정렬에는 쓰지 않음)
+ */
+export function alignDelta(box, { width, height }, kind, margin = 0) {
+  switch (kind) {
+    case "left": return { dx: margin - box.x, dy: 0 };
+    case "hcenter": return { dx: Math.round((width - box.w) / 2) - box.x, dy: 0 };
+    case "right": return { dx: width - margin - box.w - box.x, dy: 0 };
+    case "top": return { dx: 0, dy: margin - box.y };
+    case "vcenter": return { dx: 0, dy: Math.round((height - box.h) / 2) - box.y };
+    case "bottom": return { dx: 0, dy: height - margin - box.h - box.y };
+  }
+  throw new Error("알 수 없는 정렬 " + kind);
+}
+
 // ------------------------------------------------------------------ Umbrella Guard QR 라벨 (UG1)
 const UG1 = /^UG1:([0-9A-F]{12}):(\d{6})$/;
 

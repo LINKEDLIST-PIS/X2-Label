@@ -65,6 +65,9 @@ select[size] { height: auto; }
 .log { margin: 10px 0 0; max-height: 140px; overflow: auto; font: 12px/1.5 Consolas, monospace; color: var(--muted); white-space: pre-wrap; }
 .log .err { color: var(--danger); }
 .props-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 8px; }
+.subhead { font-size: 12px; margin: 12px 0 6px; color: var(--muted); font-weight: 600; }
+.align-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 6px; }
+.align-grid button { padding: 5px 4px; font-size: 12px; white-space: nowrap; }
 .sens { color: var(--danger); font-size: 12px; margin-top: 4px; }
 progress { width: 100%; }
 
