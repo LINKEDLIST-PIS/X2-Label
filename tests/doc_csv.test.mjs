@@ -3,8 +3,20 @@ import assert from "node:assert/strict";
 import { parseCsv, fillTemplate, placeholders } from "../js/csv.js";
 import {
   newDoc, makeObject, sanitizeForStorage, validateDoc, parseUG1, ug1Objects, floydSteinberg, thresholdMask, rgbaToGray, labelDots,
-  alignDelta, ALIGN_MARGIN,
+  alignDelta, ALIGN_MARGIN, clampMove, growLimit,
 } from "../js/doc.js";
+
+test("가장자리에 막히게: 이동량을 라벨 안으로 줄임, 라벨보다 크면 0 에 맞춤", () => {
+  const label = { width: 320, height: 240 };
+  const box = { x: 10, y: 20, w: 100, h: 50 };
+  assert.deepEqual(clampMove(box, -50, -50, label), { dx: -10, dy: -20 });
+  assert.deepEqual(clampMove(box, 500, 500, label), { dx: 210, dy: 170 });
+  assert.deepEqual(clampMove(box, 5, 6, label), { dx: 5, dy: 6 });
+  const big = { x: 30, y: 0, w: 400, h: 50 };
+  assert.deepEqual(clampMove(big, 10, 0, label), { dx: -30, dy: 0 });
+  assert.deepEqual(growLimit(box, label), { dx: 210, dy: 170 });
+  assert.deepEqual(growLimit(big, label), { dx: 0, dy: 190 });
+});
 
 test("정렬: 실제 그려진 영역 기준, 가장자리는 여백 적용, 가운데는 여백 무시", () => {
   const label = { width: 320, height: 240 };

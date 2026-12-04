@@ -4,7 +4,7 @@ import { X2Printer } from "./printer.js";
 import { parseCsv, placeholders } from "./csv.js";
 import {
   LABEL_PRESETS, MAX_WIDTH_MM, FONTS, newDoc, labelDots, makeObject, sanitizeForStorage, validateDoc,
-  ug1Objects, newId, alignDelta, ALIGN_MARGIN,
+  ug1Objects, newId, alignDelta, ALIGN_MARGIN, clampMove, growLimit,
 } from "./doc.js";
 import { renderDoc, preloadImages, loadImage, canvasToMask, maskToCanvas } from "./render.js";
 
@@ -18,7 +18,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { log("저장 실패: " + e.message, true); return false; } },
 };
 
-const settings = Object.assign({ density: 3, zoom: 2, offsets: {}, alignMargin: true }, store.get(KEY.settings, {}));
+const settings = Object.assign({ density: 3, zoom: 2, offsets: {}, alignMargin: true, clamp: true }, store.get(KEY.settings, {}));
 const saveSettings = () => store.set(KEY.settings, settings);
 
 const state = {
@@ -190,7 +190,7 @@ function initPointer() {
     } else {
       const id = hitTest(p.x, p.y);
       select(id);
-      if (id) drag = { mode: "move", id, start: p, orig: { ...obj(id) } };
+      if (id) drag = { mode: "move", id, start: p, orig: { ...obj(id) }, box: { ...state.render.boxes.get(id) } };
     }
     if (drag) view.setPointerCapture(e.pointerId);
   });
@@ -203,11 +203,15 @@ function initPointer() {
       return;
     }
     const o = obj(drag.id);
-    const dx = Math.round(p.x - drag.start.x), dy = Math.round(p.y - drag.start.y);
+    let dx = Math.round(p.x - drag.start.x), dy = Math.round(p.y - drag.start.y);
+    const clamp = settings.clamp && !e.altKey; // Alt 를 누르면 잠깐 해제
     if (drag.mode === "move") {
+      if (clamp) ({ dx, dy } = clampMove(drag.box, dx, dy, labelDots(state.doc)));
       o.x = drag.orig.x + dx;
       o.y = drag.orig.y + dy;
-    } else resizeObject(o, drag.orig, drag.box, dx, dy, e.shiftKey);
+    } else {
+      resizeObject(o, drag.orig, drag.box, dx, dy, e.shiftKey, clamp ? growLimit(drag.box, labelDots(state.doc)) : null);
+    }
     redraw();
   });
   const end = () => {
@@ -224,8 +228,11 @@ function initPointer() {
     const step = e.shiftKey ? DOTS_PER_MM : 1;
     const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
     if (moves[e.key]) {
-      o.x += moves[e.key][0];
-      o.y += moves[e.key][1];
+      let [dx, dy] = moves[e.key];
+      const b = state.render?.boxes.get(o.id);
+      if (settings.clamp && !e.altKey && b) ({ dx, dy } = clampMove(b, dx, dy, labelDots(state.doc)));
+      o.x += dx;
+      o.y += dy;
       changed({ props: true });
       e.preventDefault();
     } else if (e.key === "Delete" || e.key === "Backspace") {
@@ -238,12 +245,22 @@ function initPointer() {
   });
 }
 
-function resizeObject(o, orig, box, dx, dy, freeAspect) {
+/** limit: 가장자리에 막히게 할 때 늘릴 수 있는 최대량 {dx, dy} (없으면 제한 없음) */
+function resizeObject(o, orig, box, dx, dy, freeAspect, limit = null) {
   const min = 8;
+  if (limit) {
+    dx = Math.min(dx, limit.dx);
+    dy = Math.min(dy, limit.dy);
+  }
   switch (o.type) {
-    case "qr":
-      o.size = Math.max(16, orig.size + Math.max(dx, dy));
+    case "qr": {
+      // 정사각형이라 가로/세로 중 여유가 적은 쪽까지만 키운다.
+      // 그려지는 크기는 모듈 칸 단위로 내림되어 o.size 보다 작으므로, 그려진 크기(box.w) 기준으로 계산한다.
+      let grow = Math.max(dx, dy);
+      if (limit) grow = Math.min(grow, limit.dx, limit.dy);
+      o.size = Math.max(16, box.w + grow);
       break;
+    }
     case "text": {
       const h = Math.max(min, box.h + dy);
       o.size = Math.max(8, Math.round((orig.size * h) / box.h));
@@ -251,8 +268,16 @@ function resizeObject(o, orig, box, dx, dy, freeAspect) {
       break;
     }
     case "image":
-      o.w = Math.max(min, orig.w + dx);
-      o.h = freeAspect ? Math.max(min, orig.h + dy) : Math.max(min, Math.round((o.w * orig.h) / orig.w));
+      if (freeAspect) {
+        o.w = Math.max(min, orig.w + dx);
+        o.h = Math.max(min, orig.h + dy);
+      } else {
+        // 비율 유지: 가로와 세로 제한을 모두 지키는 폭
+        let w = orig.w + dx;
+        if (limit) w = Math.min(w, Math.floor(((orig.h + limit.dy) * orig.w) / orig.h));
+        o.w = Math.max(min, w);
+        o.h = Math.max(min, Math.round((o.w * orig.h) / orig.w));
+      }
       break;
     default:
       o.w = Math.max(min, orig.w + dx);
@@ -748,6 +773,8 @@ function initSettings() {
   $("zoom").value = settings.zoom;
   $("zoom").addEventListener("input", (e) => { settings.zoom = Number(e.target.value); saveSettings(); paint(); });
   $("mono").addEventListener("change", (e) => { state.mono = e.target.checked; paint(); });
+  $("clamp").checked = settings.clamp;
+  $("clamp").addEventListener("change", (e) => { settings.clamp = e.target.checked; saveSettings(); });
   $("density").value = settings.density;
   $("density").addEventListener("change", (e) => { settings.density = Number(e.target.value); saveSettings(); });
   const off = () => {

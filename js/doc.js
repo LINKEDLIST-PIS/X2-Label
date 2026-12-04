@@ -90,6 +90,21 @@ export function alignDelta(box, { width, height }, kind, margin = 0) {
   throw new Error("알 수 없는 정렬 " + kind);
 }
 
+/**
+ * 이동량(dx, dy)을 그려진 영역(box)이 라벨 밖으로 나가지 않게 줄인다.
+ * 객체가 라벨보다 크면 왼쪽/위 끝(0)에 맞춘다.
+ */
+export function clampMove(box, dx, dy, { width, height }) {
+  const nx = Math.min(Math.max(box.x + dx, 0), Math.max(0, width - box.w));
+  const ny = Math.min(Math.max(box.y + dy, 0), Math.max(0, height - box.h));
+  return { dx: nx - box.x, dy: ny - box.y };
+}
+
+/** 크기 조절(오른쪽 아래 모서리)로 늘릴 수 있는 최대량 */
+export function growLimit(box, { width, height }) {
+  return { dx: Math.max(0, width - (box.x + box.w)), dy: Math.max(0, height - (box.y + box.h)) };
+}
+
 // ------------------------------------------------------------------ Umbrella Guard QR 라벨 (UG1)
 const UG1 = /^UG1:([0-9A-F]{12}):(\d{6})$/;
 
