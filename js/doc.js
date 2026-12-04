@@ -100,6 +100,51 @@ export function clampMove(box, dx, dy, { width, height }) {
   return { dx: nx - box.x, dy: ny - box.y };
 }
 
+/**
+ * x 또는 y 숫자 입력값을 그려진 영역이 라벨 안에 있도록 맞춘다.
+ * box: 지금 그려진 영역, cur: 지금 객체 좌표(o.x 또는 o.y), axis: "x" | "y"
+ */
+export function clampCoord(value, axis, box, cur, { width, height }) {
+  const off = (axis === "x" ? box.x : box.y) - cur; // 객체 좌표와 그려진 영역의 차이 (보통 0)
+  const size = axis === "x" ? box.w : box.h;
+  const limit = axis === "x" ? width : height;
+  const v = Math.min(Math.max(value + off, 0), Math.max(0, limit - size));
+  return v - off;
+}
+
+/** 8 방향 손잡이 이름 */
+export const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+
+/**
+ * 손잡이(handle)를 (dx, dy) 만큼 끌었을 때의 새 영역. 반대쪽 변은 고정된다.
+ * keepRatio: 모서리 손잡이에서 원래 비율 유지 (변 손잡이는 늘 자유)
+ * bounds: {width, height} 를 주면 라벨 밖으로 나가지 않게 한다
+ */
+export function resizeRect(box, handle, dx, dy, { keepRatio = false, bounds = null, min = 8 } = {}) {
+  let left = box.x, top = box.y, right = box.x + box.w, bottom = box.y + box.h;
+  const W = bounds ? bounds.width : Infinity, H = bounds ? bounds.height : Infinity;
+  const lo = bounds ? 0 : -Infinity;
+  const hasW = handle.includes("w"), hasE = handle.includes("e");
+  const hasN = handle.includes("n"), hasS = handle.includes("s");
+  if (hasW) left = Math.min(Math.max(left + dx, lo), right - min);
+  if (hasE) right = Math.max(Math.min(right + dx, W), left + min);
+  if (hasN) top = Math.min(Math.max(top + dy, lo), bottom - min);
+  if (hasS) bottom = Math.max(Math.min(bottom + dy, H), top + min);
+
+  const corner = (hasW || hasE) && (hasN || hasS);
+  if (keepRatio && corner && box.w > 0 && box.h > 0) {
+    const ratio = box.h / box.w;
+    let w = right - left;
+    // 고정된 모서리에서 쓸 수 있는 최대 높이 -> 폭 제한
+    const maxH = hasS ? H - top : bottom - lo;
+    w = Math.max(min, Math.min(w, Math.floor(maxH / ratio)));
+    const h = Math.max(min, Math.round(w * ratio));
+    if (hasW) left = right - w; else right = left + w;
+    if (hasN) top = bottom - h; else bottom = top + h;
+  }
+  return { x: Math.round(left), y: Math.round(top), w: Math.round(right - left), h: Math.round(bottom - top) };
+}
+
 /** 크기 조절(오른쪽 아래 모서리)로 늘릴 수 있는 최대량 */
 export function growLimit(box, { width, height }) {
   return { dx: Math.max(0, width - (box.x + box.w)), dy: Math.max(0, height - (box.y + box.h)) };

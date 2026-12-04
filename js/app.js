@@ -4,13 +4,13 @@ import { X2Printer } from "./printer.js";
 import { parseCsv, placeholders } from "./csv.js";
 import {
   LABEL_PRESETS, MAX_WIDTH_MM, FONTS, newDoc, labelDots, makeObject, sanitizeForStorage, validateDoc,
-  ug1Objects, newId, alignDelta, ALIGN_MARGIN, clampMove, growLimit,
+  ug1Objects, newId, alignDelta, ALIGN_MARGIN, clampMove, growLimit, clampCoord, resizeRect, HANDLES,
 } from "./doc.js";
 import { renderDoc, preloadImages, loadImage, canvasToMask, maskToCanvas } from "./render.js";
 
 const $ = (id) => document.getElementById(id);
 /** index.html 의 <meta name="app-version"> 과 같아야 한다 (다르면 예전 파일이 캐시된 것) */
-const APP_VERSION = "2026.12.05-7";
+const APP_VERSION = "2026.12.05-8";
 const KEY = { doc: "x2lw.doc", tpl: "x2lw.templates", settings: "x2lw.settings" };
 const DEFAULT_OFFSET = { x: -2, y: 0 }; // X2 + 40x30 라벨 실측 (2026-12-05 눈금 라벨 2차 확인)
 
@@ -127,16 +127,43 @@ function paint() {
     const b = r.boxes.get(id);
     if (b) ctx.strokeRect(b.x * z, b.y * z, b.w * z, b.h * z);
   }
-  // 선택 표시
-  const b = state.selected && r.boxes.get(state.selected);
+  // 선택 표시와 크기 조절 손잡이
+  const sel = state.selected && obj(state.selected);
+  const b = sel && r.boxes.get(sel.id);
   if (b) {
     ctx.strokeStyle = "#2563eb";
     ctx.setLineDash([6, 4]);
     ctx.strokeRect(b.x * z - 1, b.y * z - 1, b.w * z + 2, b.h * z + 2);
     ctx.setLineDash([]);
-    ctx.fillStyle = "#2563eb";
-    ctx.fillRect((b.x + b.w) * z - 5, (b.y + b.h) * z - 5, 10, 10);
+    for (const h of handlesFor(sel, b)) {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(h.x * z - 6, h.y * z - 6, 12, 12);
+      ctx.fillStyle = "#2563eb";
+      ctx.fillRect(h.x * z - 5, h.y * z - 5, 10, 10);
+    }
   }
+}
+
+/** 이미지와 상자는 8 방향, 나머지(텍스트/QR/바코드)는 오른쪽 아래 하나 */
+const EIGHT_WAY = new Set(["image", "box"]);
+function handlesFor(o, b) {
+  const pts = {
+    nw: [b.x, b.y], n: [b.x + b.w / 2, b.y], ne: [b.x + b.w, b.y], e: [b.x + b.w, b.y + b.h / 2],
+    se: [b.x + b.w, b.y + b.h], s: [b.x + b.w / 2, b.y + b.h], sw: [b.x, b.y + b.h], w: [b.x, b.y + b.h / 2],
+  };
+  const names = EIGHT_WAY.has(o.type) ? HANDLES : ["se"];
+  return names.map((name) => ({ name, x: pts[name][0], y: pts[name][1] }));
+}
+
+const HANDLE_CURSOR = { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize" };
+
+/** 화면 좌표 p(도트) 근처의 선택 객체 손잡이 */
+function handleAt(p) {
+  const o = state.selected && obj(state.selected);
+  const b = o && state.render?.boxes.get(o.id);
+  if (!b) return null;
+  const tol = 10 / settings.zoom;
+  return handlesFor(o, b).find((h) => Math.abs(p.x - h.x) <= tol && Math.abs(p.y - h.y) <= tol) ?? null;
 }
 
 let saveTimer = 0;
@@ -184,11 +211,10 @@ function initPointer() {
   view.addEventListener("pointerdown", (e) => {
     view.focus();
     const p = pos(e);
-    const sel = state.selected && obj(state.selected);
-    const b = sel && state.render?.boxes.get(sel.id);
-    const nearHandle = b && Math.abs(p.x - (b.x + b.w)) * settings.zoom < 10 && Math.abs(p.y - (b.y + b.h)) * settings.zoom < 10;
-    if (nearHandle) {
-      drag = { mode: "resize", id: sel.id, start: p, orig: { ...sel }, box: { ...b } };
+    const handle = handleAt(p);
+    if (handle) {
+      const sel = obj(state.selected);
+      drag = { mode: "resize", handle: handle.name, id: sel.id, start: p, orig: { ...sel }, box: { ...state.render.boxes.get(sel.id) } };
     } else {
       const id = hitTest(p.x, p.y);
       select(id);
@@ -199,9 +225,8 @@ function initPointer() {
   view.addEventListener("pointermove", (e) => {
     const p = pos(e);
     if (!drag) {
-      const sel = state.selected && state.render?.boxes.get(state.selected);
-      const near = sel && Math.abs(p.x - (sel.x + sel.w)) * settings.zoom < 10 && Math.abs(p.y - (sel.y + sel.h)) * settings.zoom < 10;
-      view.style.cursor = near ? "nwse-resize" : hitTest(p.x, p.y) ? "move" : "default";
+      const h = handleAt(p);
+      view.style.cursor = h ? HANDLE_CURSOR[h.name] : hitTest(p.x, p.y) ? "move" : "default";
       return;
     }
     const o = obj(drag.id);
@@ -211,6 +236,13 @@ function initPointer() {
       if (clamp) ({ dx, dy } = clampMove(drag.box, dx, dy, labelDots(state.doc)));
       o.x = drag.orig.x + dx;
       o.y = drag.orig.y + dy;
+    } else if (EIGHT_WAY.has(o.type)) {
+      // 반대쪽 변 고정. 이미지 모서리는 비율 유지 (Shift: 자유)
+      const r = resizeRect(drag.box, drag.handle, dx, dy, {
+        keepRatio: o.type === "image" && !e.shiftKey,
+        bounds: clamp ? labelDots(state.doc) : null,
+      });
+      Object.assign(o, r);
     } else {
       resizeObject(o, drag.orig, drag.box, dx, dy, e.shiftKey, clamp ? growLimit(drag.box, labelDots(state.doc)) : null);
     }
@@ -425,7 +457,17 @@ function initProps() {
     const prop = t.dataset.prop;
     const o = state.selected && obj(state.selected);
     if (!prop || !o) return;
-    o[prop] = t.type === "checkbox" ? t.checked : t.type === "number" || t.type === "range" ? Number(t.value) : t.value;
+    let v = t.type === "checkbox" ? t.checked : t.type === "number" || t.type === "range" ? Number(t.value) : t.value;
+    if (t.type === "number" && (t.value === "" || Number.isNaN(v))) return; // 입력 중 ("-" 등)
+    // 가장자리에 막히게: x/y 입력도 그려진 영역이 라벨 안에 있도록 맞춘다
+    if ((prop === "x" || prop === "y") && settings.clamp) {
+      const b = state.render?.boxes.get(o.id);
+      if (b) {
+        const clamped = clampCoord(v, prop, b, prop === "x" ? b.x : b.y, labelDots(state.doc));
+        if (clamped !== v) { v = clamped; t.value = String(v); }
+      }
+    }
+    o[prop] = v;
     changed();
   });
   el.addEventListener("click", (e) => {

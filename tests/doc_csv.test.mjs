@@ -3,8 +3,36 @@ import assert from "node:assert/strict";
 import { parseCsv, fillTemplate, placeholders } from "../js/csv.js";
 import {
   newDoc, makeObject, sanitizeForStorage, validateDoc, parseUG1, ug1Objects, floydSteinberg, thresholdMask, rgbaToGray, labelDots,
-  alignDelta, ALIGN_MARGIN, clampMove, growLimit,
+  alignDelta, ALIGN_MARGIN, clampMove, growLimit, clampCoord, resizeRect,
 } from "../js/doc.js";
+
+test("x/y 숫자 입력: 그려진 영역이 라벨 안에 있게", () => {
+  const label = { width: 320, height: 240 };
+  const box = { x: 10, y: 20, w: 100, h: 50 };
+  assert.equal(clampCoord(500, "x", box, 10, label), 220);
+  assert.equal(clampCoord(-30, "x", box, 10, label), 0);
+  assert.equal(clampCoord(100, "y", box, 20, label), 100);
+  assert.equal(clampCoord(999, "y", box, 20, label), 190);
+});
+
+test("8 방향 크기 조절: 반대쪽 고정, 최소 크기, 경계, 모서리 비율 유지", () => {
+  const b = { x: 100, y: 50, w: 80, h: 40 };
+  const L = { width: 320, height: 240 };
+  // 왼쪽 변: 오른쪽 고정
+  assert.deepEqual(resizeRect(b, "w", -20, 0), { x: 80, y: 50, w: 100, h: 40 });
+  // 위 변을 너무 많이 내리면 최소 8
+  assert.deepEqual(resizeRect(b, "n", 0, 100), { x: 100, y: 82, w: 80, h: 8 });
+  // 경계: 왼쪽 위 모서리를 밖으로 -> 0 에서 멈춤
+  assert.deepEqual(resizeRect(b, "nw", -500, -500, { bounds: L }), { x: 0, y: 0, w: 180, h: 90 });
+  // 비율 유지 (2:1): 오른쪽 아래 모서리를 가로로 40 -> 세로 20
+  assert.deepEqual(resizeRect(b, "se", 40, 0, { keepRatio: true }), { x: 100, y: 50, w: 120, h: 60 });
+  // 비율 유지 + 경계: 아래로 막혀서 폭도 줄어듦 (남은 높이 190 -> 폭 최대 380 이지만 오른쪽은 320 까지)
+  const r = resizeRect(b, "se", 1000, 1000, { keepRatio: true, bounds: L });
+  assert.ok(r.x + r.w <= 320 && r.y + r.h <= 240, JSON.stringify(r));
+  assert.equal(Math.round(r.w / r.h), 2);
+  // 변 손잡이는 비율 유지 옵션이 있어도 한 방향만
+  assert.deepEqual(resizeRect(b, "e", 20, 0, { keepRatio: true }), { x: 100, y: 50, w: 100, h: 40 });
+});
 
 test("가장자리에 막히게: 이동량을 라벨 안으로 줄임, 라벨보다 크면 0 에 맞춤", () => {
   const label = { width: 320, height: 240 };

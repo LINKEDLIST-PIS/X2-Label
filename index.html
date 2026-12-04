@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>X2 라벨</title>
   <!-- 버전: js/app.js 의 APP_VERSION 과 같아야 한다. 바꿀 때 아래 script 주소의 ?v= 도 같이 바꿀 것 -->
-  <meta name="app-version" content="2026.12.05-7">
+  <meta name="app-version" content="2026.12.05-8">
   <link rel="stylesheet" href="styles.css">
   <!-- QR / 바코드 (고정 버전). 오프라인으로 쓰려면 README 의 "오프라인" 참고 -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
@@ -88,7 +88,7 @@
     <div class="canvaswrap">
       <canvas id="view" tabindex="0" aria-label="라벨 편집 영역"></canvas>
     </div>
-    <p class="hint center">끌어서 이동, 오른쪽 아래 모서리로 크기 조절. 화살표 키 1 도트(Shift 8 도트), Delete 삭제, Ctrl+D 복제.</p>
+    <p class="hint center">끌어서 이동, 손잡이로 크기 조절 (이미지/상자는 8 방향, 모서리는 비율 유지, Shift 자유). 화살표 키 1 도트(Shift 8 도트), Delete 삭제, Ctrl+D 복제.</p>
     <pre id="log" class="log" aria-live="polite"></pre>
   </section>
 
@@ -137,6 +137,6 @@
   </aside>
 </main>
 
-<script type="module" src="js/app.js?v=2026.12.05-7"></script>
+<script type="module" src="js/app.js?v=2026.12.05-8"></script>
 </body>
 </html>
