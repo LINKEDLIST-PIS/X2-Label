@@ -643,18 +643,21 @@ function calibrationCanvas() {
   const safe = 2 * DOTS_PER_MM; // 2 mm 안전 영역 (점선)
   for (let x = safe; x < width - safe; x += 6) { ctx.fillRect(x, safe, 3, 1); ctx.fillRect(x, height - safe, 3, 1); }
   for (let y = safe; y < height - safe; y += 6) { ctx.fillRect(safe, y, 1, 3); ctx.fillRect(width - safe, y, 1, 3); }
+  // 눈금은 모두 테두리 안쪽에서 시작한다 (테두리 밖으로 나가면 위치를 잴 수 없다).
+  // 숫자는 이미지 왼쪽/위 끝에서의 mm.
+  const inner = inset + 2;
   ctx.font = "bold 18px Arial";
-  for (let mm = 0; mm * DOTS_PER_MM <= width; mm++) {
-    const x = mm * DOTS_PER_MM, long = mm % 5 === 0;
-    ctx.fillRect(x, 0, long ? 2 : 1, long ? 32 : 14);
-    ctx.fillRect(x, height - (long ? 32 : 14), long ? 2 : 1, long ? 32 : 14);
-    if (long && mm > 0 && x < width - 12) ctx.fillText(String(mm), x - 8, 52);
+  for (let mm = 1; mm * DOTS_PER_MM < width - inner; mm++) {
+    const x = mm * DOTS_PER_MM, long = mm % 5 === 0, len = long ? 28 : 12;
+    ctx.fillRect(x, inner, long ? 2 : 1, len);
+    ctx.fillRect(x, height - inner - len, long ? 2 : 1, len);
+    if (long && x < width - 20) ctx.fillText(String(mm), x - (mm < 10 ? 5 : 10), inner + 48);
   }
-  for (let mm = 5; mm * DOTS_PER_MM < height; mm += 5) {
-    ctx.fillRect(0, mm * DOTS_PER_MM, 20, 2);
-    if (mm >= 10 && mm * DOTS_PER_MM < height - 30) ctx.fillText(String(mm), 24, mm * DOTS_PER_MM + 7);
+  for (let mm = 5; mm * DOTS_PER_MM < height - inner; mm += 5) {
+    ctx.fillRect(inner, mm * DOTS_PER_MM, 16, 2);
+    if (mm >= 10 && mm * DOTS_PER_MM < height - 36) ctx.fillText(String(mm), inner + 20, mm * DOTS_PER_MM + 7);
   }
-  ctx.fillText("TOP", width / 2 - 18, 76);
+  ctx.fillText("TOP", width / 2 - 18, inner + 74);
   return c;
 }
 
