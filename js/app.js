@@ -624,7 +624,12 @@ function initPrinter() {
   updatePrinterButtons();
 }
 
-/** 위치 확인용 눈금 라벨 (가장자리 테두리 + 1 mm 눈금) */
+/**
+ * 위치 확인용 눈금 라벨.
+ * 인쇄할 때 위치 보정(오프셋)으로 이미지를 옮기므로, 가장자리 0~1 도트에 그리면 잘려 나간다.
+ * 그래서 테두리는 가장자리에서 4 도트(0.5 mm) 안쪽, 2 mm 안전 영역은 점선으로 그린다.
+ * 네 변에서 테두리까지의 여백이 비슷하면 보정이 맞는 것이다.
+ */
 function calibrationCanvas() {
   const { width, height } = labelDots(state.doc);
   const c = document.createElement("canvas");
@@ -632,8 +637,12 @@ function calibrationCanvas() {
   const ctx = c.getContext("2d");
   ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, width, height);
   ctx.fillStyle = "#000";
-  ctx.fillRect(0, 0, width, 2); ctx.fillRect(0, height - 2, width, 2);
-  ctx.fillRect(0, 0, 2, height); ctx.fillRect(width - 2, 0, 2, height);
+  const inset = 4;
+  ctx.fillRect(inset, inset, width - 2 * inset, 2); ctx.fillRect(inset, height - inset - 2, width - 2 * inset, 2);
+  ctx.fillRect(inset, inset, 2, height - 2 * inset); ctx.fillRect(width - inset - 2, inset, 2, height - 2 * inset);
+  const safe = 2 * DOTS_PER_MM; // 2 mm 안전 영역 (점선)
+  for (let x = safe; x < width - safe; x += 6) { ctx.fillRect(x, safe, 3, 1); ctx.fillRect(x, height - safe, 3, 1); }
+  for (let y = safe; y < height - safe; y += 6) { ctx.fillRect(safe, y, 1, 3); ctx.fillRect(width - safe, y, 1, 3); }
   ctx.font = "bold 18px Arial";
   for (let mm = 0; mm * DOTS_PER_MM <= width; mm++) {
     const x = mm * DOTS_PER_MM, long = mm % 5 === 0;
