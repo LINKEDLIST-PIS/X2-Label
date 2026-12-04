@@ -10,7 +10,7 @@ import { renderDoc, preloadImages, loadImage, canvasToMask, maskToCanvas } from 
 
 const $ = (id) => document.getElementById(id);
 const KEY = { doc: "x2lw.doc", tpl: "x2lw.templates", settings: "x2lw.settings" };
-const DEFAULT_OFFSET = { x: -2, y: -2 }; // 2026-12-05 X2 + 40x30 라벨 실측
+const DEFAULT_OFFSET = { x: -2, y: 0 }; // X2 + 40x30 라벨 실측 (2026-12-05 눈금 라벨 2차 확인)
 
 // ------------------------------------------------------------------ 저장소 (실패해도 동작)
 const store = {
