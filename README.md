@@ -54,3 +54,6 @@ npm test                # node --test (프로토콜, 1비트 변환, CSV, 템플
 - Web Serial을 지원하지 않는 Firefox와 Safari에서는 편집만 되고 인쇄는 안 됩니다.
 - 연속 용지, 검은 표시 용지, 2색(빨강/검정) 인쇄는 아직 지원하지 않습니다.
 - Marklife, X2는 해당 회사의 상표입니다. 이 프로젝트는 비공식이며 회사와 관계가 없습니다.
+
+## 라이선스
+[MIT](LICENSE). 외부 라이브러리 qrcode-generator와 JsBarcode도 MIT 라이선스입니다.
