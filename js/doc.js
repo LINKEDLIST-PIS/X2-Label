@@ -1,0 +1,144 @@
+// 라벨 문서 모델과 순수 계산 함수 (DOM 의존 없음, Node 테스트 대상)
+import { DOTS_PER_MM } from "./protocol.js";
+
+/** 공식 앱의 X2 라벨 크기 목록 (가로 x 세로 mm) */
+export const LABEL_PRESETS = [
+  [40, 30], [20, 10], [25, 15], [30, 15], [30, 20], [30, 30], [40, 20], [40, 40],
+  [40, 60], [40, 80], [45, 75], [50, 15], [50, 20], [50, 30], [50, 40],
+];
+export const MAX_WIDTH_MM = 50;
+
+export const FONTS = [
+  ["맑은 고딕", "'Malgun Gothic', sans-serif"],
+  ["Arial", "Arial, Helvetica, sans-serif"],
+  ["고정폭", "Consolas, 'Courier New', monospace"],
+  ["바탕", "Batang, serif"],
+];
+
+let seq = 0;
+export const newId = () => `o${Date.now().toString(36)}${(seq++).toString(36)}`;
+
+export function newDoc(w = 40, h = 30) {
+  return { version: 1, label: { w, h }, objects: [] };
+}
+
+export function labelDots(doc) {
+  return { width: Math.round(doc.label.w * DOTS_PER_MM), height: Math.round(doc.label.h * DOTS_PER_MM) };
+}
+
+/** 새 객체 기본값. 라벨 가운데 근처에 둔다. */
+export function makeObject(type, doc) {
+  const { width, height } = labelDots(doc);
+  const base = { id: newId(), type, x: 16, y: 16 };
+  switch (type) {
+    case "text":
+      return { ...base, text: "텍스트", size: 32, bold: true, font: FONTS[0][1], align: "left", w: 0 };
+    case "qr": {
+      const size = Math.min(160, height - 32, width - 32);
+      return { ...base, value: "https://example.com", size, ecc: "M" };
+    }
+    case "barcode":
+      return { ...base, value: "123456789012", format: "CODE128", w: Math.min(260, width - 32), h: 80, showText: true };
+    case "image":
+      return { ...base, src: "", w: Math.min(160, width - 32), h: Math.min(120, height - 32), dither: true, threshold: 128 };
+    case "box":
+      return { ...base, w: width - 32, h: height - 32, line: 3, fill: false };
+    default:
+      throw new Error("알 수 없는 객체 " + type);
+  }
+}
+
+/** 저장/내보내기용 복사본. sensitive 객체의 값(PIN 이 든 QR 등)은 비운다. */
+export function sanitizeForStorage(doc) {
+  const copy = JSON.parse(JSON.stringify(doc));
+  for (const o of copy.objects) {
+    if (o.sensitive) {
+      if ("value" in o) o.value = "";
+      if ("text" in o) o.text = "";
+    }
+  }
+  return copy;
+}
+
+export function validateDoc(d) {
+  if (!d || typeof d !== "object" || !d.label || !Array.isArray(d.objects)) throw new Error("라벨 파일 형식이 아닙니다");
+  const w = Number(d.label.w), h = Number(d.label.h);
+  if (!(w > 0 && w <= MAX_WIDTH_MM && h > 0 && h <= 200)) throw new Error("라벨 크기가 올바르지 않습니다");
+  const types = new Set(["text", "qr", "barcode", "image", "box"]);
+  for (const o of d.objects) if (!types.has(o.type)) throw new Error("알 수 없는 객체: " + o.type);
+  return { version: 1, label: { w, h }, objects: d.objects.map((o) => ({ ...o, id: o.id || newId() })) };
+}
+
+// ------------------------------------------------------------------ Umbrella Guard QR 라벨 (UG1)
+const UG1 = /^UG1:([0-9A-F]{12}):(\d{6})$/;
+
+export function parseUG1(raw) {
+  const m = UG1.exec(String(raw).trim().toUpperCase());
+  return m ? { payload: m[0], mac: m[1], pin: m[2], id: m[1].slice(-6) } : null;
+}
+
+/** UG1 값으로 QR 라벨 객체들을 만든다 (QR 왼쪽, ID/PIN 오른쪽, 가장자리 2 mm 여백). 모두 sensitive. */
+export function ug1Objects(raw, doc) {
+  const p = parseUG1(raw);
+  if (!p) throw new Error("UG1 형식이 아닙니다. 예: UG1:884AEA72C66C:123456");
+  const { width, height } = labelDots(doc);
+  const m = 2 * DOTS_PER_MM;
+  const size = Math.min(height - 2 * m, Math.round(width * 0.55));
+  const tx = m + size + 4;
+  const tw = width - m - tx;
+  const font = FONTS[1][1];
+  const cx = (y, text, sz, bold) => ({
+    id: newId(), type: "text", x: tx, y, w: tw, align: "center", text, size: sz, bold, font, fit: true, sensitive: true,
+  });
+  const top = Math.round((height - 168) / 2);
+  return [
+    { id: newId(), type: "qr", x: m, y: Math.round((height - size) / 2), size, value: p.payload, ecc: "M", sensitive: true },
+    cx(top, "UMBRELLA", 20, true),
+    cx(top + 34, "ID", 15, false),
+    cx(top + 54, p.id, 22, true),
+    cx(top + 96, "PIN", 15, false),
+    cx(top + 118, `${p.pin.slice(0, 3)} ${p.pin.slice(3)}`, 26, true),
+  ];
+}
+
+// ------------------------------------------------------------------ 흑백 변환
+/** gray(0 검정 ~ 255 흰색) -> 검정 마스크. 단순 기준값 */
+export function thresholdMask(gray, width, height, threshold = 128) {
+  const out = new Uint8Array(width * height);
+  for (let i = 0; i < out.length; i++) out[i] = gray[i] < threshold ? 1 : 0;
+  return out;
+}
+
+/** Floyd-Steinberg 디더링 -> 검정 마스크 (사진/그라데이션용) */
+export function floydSteinberg(gray, width, height, threshold = 128) {
+  const buf = Float32Array.from(gray);
+  const out = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      const old = buf[i];
+      const black = old < threshold;
+      out[i] = black ? 1 : 0;
+      const err = old - (black ? 0 : 255);
+      if (x + 1 < width) buf[i + 1] += (err * 7) / 16;
+      if (y + 1 < height) {
+        if (x > 0) buf[i + width - 1] += (err * 3) / 16;
+        buf[i + width] += (err * 5) / 16;
+        if (x + 1 < width) buf[i + width + 1] += err / 16;
+      }
+    }
+  }
+  return out;
+}
+
+/** RGBA -> 밝기 (투명은 흰색으로) */
+export function rgbaToGray(rgba) {
+  const n = rgba.length / 4;
+  const g = new Uint8ClampedArray(n);
+  for (let i = 0; i < n; i++) {
+    const a = rgba[i * 4 + 3] / 255;
+    const l = 0.299 * rgba[i * 4] + 0.587 * rgba[i * 4 + 1] + 0.114 * rgba[i * 4 + 2];
+    g[i] = Math.round(l * a + 255 * (1 - a));
+  }
+  return g;
+}

@@ -1,0 +1,733 @@
+// X2 라벨 편집기 화면
+import { DENSITY_LEVELS, DOTS_PER_MM, packBits, shiftMask, rasterCommand, buildX2Job } from "./protocol.js";
+import { X2Printer } from "./printer.js";
+import { parseCsv, placeholders } from "./csv.js";
+import {
+  LABEL_PRESETS, MAX_WIDTH_MM, FONTS, newDoc, labelDots, makeObject, sanitizeForStorage, validateDoc,
+  ug1Objects, newId,
+} from "./doc.js";
+import { renderDoc, preloadImages, loadImage, canvasToMask, maskToCanvas } from "./render.js";
+
+const $ = (id) => document.getElementById(id);
+const KEY = { doc: "x2lw.doc", tpl: "x2lw.templates", settings: "x2lw.settings" };
+const DEFAULT_OFFSET = { x: -2, y: -2 }; // 2026-12-05 X2 + 40x30 라벨 실측
+
+// ------------------------------------------------------------------ 저장소 (실패해도 동작)
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { log("저장 실패: " + e.message, true); return false; } },
+};
+
+const settings = Object.assign({ density: 3, zoom: 2, offsets: {} }, store.get(KEY.settings, {}));
+const saveSettings = () => store.set(KEY.settings, settings);
+
+const state = {
+  doc: loadInitialDoc(),
+  selected: null,
+  mono: false,
+  csv: null,
+  rowIdx: 0,
+  render: null,
+  printing: false,
+  cancel: false,
+};
+
+function loadInitialDoc() {
+  try { return validateDoc(store.get(KEY.doc, null)); } catch { return newDoc(40, 30); }
+}
+
+const printer = new X2Printer();
+
+// ------------------------------------------------------------------ 로그
+function log(msg, err = false) {
+  const el = $("log");
+  const line = document.createElement("div");
+  if (err) line.className = "err";
+  line.textContent = `${new Date().toLocaleTimeString()}  ${msg}`;
+  el.prepend(line);
+  while (el.childElementCount > 60) el.lastChild.remove();
+}
+
+// ------------------------------------------------------------------ 라벨 크기
+function sizeKey() { return `${state.doc.label.w}x${state.doc.label.h}`; }
+function offsets() { return settings.offsets[sizeKey()] ?? DEFAULT_OFFSET; }
+
+function initPresets() {
+  const sel = $("labelPreset");
+  for (const [w, h] of LABEL_PRESETS) sel.add(new Option(`${w} × ${h} mm`, `${w}x${h}`));
+  sel.add(new Option("직접 입력", "custom"));
+  syncPresetUi();
+  sel.addEventListener("change", () => {
+    if (sel.value === "custom") { $("customSize").hidden = false; return; }
+    const [w, h] = sel.value.split("x").map(Number);
+    setLabelSize(w, h);
+  });
+  for (const id of ["labelW", "labelH"]) {
+    $(id).addEventListener("change", () => {
+      const w = Number($("labelW").value), h = Number($("labelH").value);
+      if (w >= 10 && w <= MAX_WIDTH_MM && h >= 10 && h <= 200) setLabelSize(w, h);
+      else log(`라벨 크기는 가로 10~${MAX_WIDTH_MM} mm, 세로 10~200 mm 입니다`, true);
+    });
+  }
+}
+
+function syncPresetUi() {
+  const key = sizeKey();
+  const sel = $("labelPreset");
+  const preset = [...sel.options].some((o) => o.value === key);
+  sel.value = preset ? key : "custom";
+  $("customSize").hidden = preset;
+  $("labelW").value = state.doc.label.w;
+  $("labelH").value = state.doc.label.h;
+  const { width, height } = labelDots(state.doc);
+  $("sizeInfo").textContent = `${state.doc.label.w} × ${state.doc.label.h} mm · ${width} × ${height} 도트`;
+  $("offX").value = offsets().x;
+  $("offY").value = offsets().y;
+}
+
+function setLabelSize(w, h) {
+  state.doc.label = { w, h };
+  syncPresetUi();
+  changed();
+}
+
+// ------------------------------------------------------------------ 그리기
+function currentRow() {
+  return state.csv ? state.csv.records[state.rowIdx] ?? null : null;
+}
+
+let renderToken = 0;
+async function redraw() {
+  const token = ++renderToken;
+  await preloadImages(state.doc);
+  if (token !== renderToken) return;
+  state.render = renderDoc(state.doc, { row: currentRow() });
+  paint();
+}
+
+function paint() {
+  const r = state.render;
+  if (!r) return;
+  const z = settings.zoom;
+  const view = $("view");
+  const { width, height } = r.canvas;
+  view.width = Math.round(width * z);
+  view.height = Math.round(height * z);
+  const ctx = view.getContext("2d");
+  ctx.imageSmoothingEnabled = false;
+  const src = state.mono ? maskToCanvas(canvasToMask(r.canvas), width, height) : r.canvas;
+  ctx.drawImage(src, 0, 0, view.width, view.height);
+
+  // 오류 객체 표시 (인쇄되지 않음)
+  ctx.strokeStyle = "#dc2626";
+  ctx.lineWidth = 2;
+  for (const id of r.errors.keys()) {
+    const b = r.boxes.get(id);
+    if (b) ctx.strokeRect(b.x * z, b.y * z, b.w * z, b.h * z);
+  }
+  // 선택 표시
+  const b = state.selected && r.boxes.get(state.selected);
+  if (b) {
+    ctx.strokeStyle = "#2563eb";
+    ctx.setLineDash([6, 4]);
+    ctx.strokeRect(b.x * z - 1, b.y * z - 1, b.w * z + 2, b.h * z + 2);
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#2563eb";
+    ctx.fillRect((b.x + b.w) * z - 5, (b.y + b.h) * z - 5, 10, 10);
+  }
+}
+
+let saveTimer = 0;
+function changed({ props = false } = {}) {
+  redraw();
+  if (props) renderProps();
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => store.set(KEY.doc, sanitizeForStorage(state.doc)), 400);
+}
+
+// ------------------------------------------------------------------ 선택, 끌기, 크기 조절
+const obj = (id) => state.doc.objects.find((o) => o.id === id);
+
+function select(id) {
+  state.selected = id;
+  renderProps();
+  paint();
+}
+
+function hitTest(x, y) {
+  const r = state.render;
+  if (!r) return null;
+  for (let i = state.doc.objects.length - 1; i >= 0; i--) {
+    const o = state.doc.objects[i];
+    const b = r.boxes.get(o.id);
+    if (!(b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h)) continue;
+    // 채우기 없는 상자는 선 근처만 잡는다 (테두리 상자가 안쪽 객체 선택을 막지 않게)
+    if (o.type === "box" && !o.fill) {
+      const pad = Math.max(o.line || 1, 2) + 4 / settings.zoom + 2;
+      const nearEdge = x - b.x <= pad || b.x + b.w - x <= pad || y - b.y <= pad || b.y + b.h - y <= pad;
+      if (!nearEdge) continue;
+    }
+    return o.id;
+  }
+  return null;
+}
+
+let drag = null;
+function initPointer() {
+  const view = $("view");
+  const pos = (e) => {
+    const rect = view.getBoundingClientRect();
+    return { x: (e.clientX - rect.left) / settings.zoom, y: (e.clientY - rect.top) / settings.zoom };
+  };
+  view.addEventListener("pointerdown", (e) => {
+    view.focus();
+    const p = pos(e);
+    const sel = state.selected && obj(state.selected);
+    const b = sel && state.render?.boxes.get(sel.id);
+    const nearHandle = b && Math.abs(p.x - (b.x + b.w)) * settings.zoom < 10 && Math.abs(p.y - (b.y + b.h)) * settings.zoom < 10;
+    if (nearHandle) {
+      drag = { mode: "resize", id: sel.id, start: p, orig: { ...sel }, box: { ...b } };
+    } else {
+      const id = hitTest(p.x, p.y);
+      select(id);
+      if (id) drag = { mode: "move", id, start: p, orig: { ...obj(id) } };
+    }
+    if (drag) view.setPointerCapture(e.pointerId);
+  });
+  view.addEventListener("pointermove", (e) => {
+    const p = pos(e);
+    if (!drag) {
+      const sel = state.selected && state.render?.boxes.get(state.selected);
+      const near = sel && Math.abs(p.x - (sel.x + sel.w)) * settings.zoom < 10 && Math.abs(p.y - (sel.y + sel.h)) * settings.zoom < 10;
+      view.style.cursor = near ? "nwse-resize" : hitTest(p.x, p.y) ? "move" : "default";
+      return;
+    }
+    const o = obj(drag.id);
+    const dx = Math.round(p.x - drag.start.x), dy = Math.round(p.y - drag.start.y);
+    if (drag.mode === "move") {
+      o.x = drag.orig.x + dx;
+      o.y = drag.orig.y + dy;
+    } else resizeObject(o, drag.orig, drag.box, dx, dy, e.shiftKey);
+    redraw();
+  });
+  const end = () => {
+    if (!drag) return;
+    drag = null;
+    changed({ props: true });
+  };
+  view.addEventListener("pointerup", end);
+  view.addEventListener("pointercancel", end);
+
+  view.addEventListener("keydown", (e) => {
+    const o = state.selected && obj(state.selected);
+    if (!o) return;
+    const step = e.shiftKey ? DOTS_PER_MM : 1;
+    const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+    if (moves[e.key]) {
+      o.x += moves[e.key][0];
+      o.y += moves[e.key][1];
+      changed({ props: true });
+      e.preventDefault();
+    } else if (e.key === "Delete" || e.key === "Backspace") {
+      removeSelected();
+      e.preventDefault();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
+      duplicateSelected();
+      e.preventDefault();
+    }
+  });
+}
+
+function resizeObject(o, orig, box, dx, dy, freeAspect) {
+  const min = 8;
+  switch (o.type) {
+    case "qr":
+      o.size = Math.max(16, orig.size + Math.max(dx, dy));
+      break;
+    case "text": {
+      const h = Math.max(min, box.h + dy);
+      o.size = Math.max(8, Math.round((orig.size * h) / box.h));
+      if (orig.w > 0) o.w = Math.max(min, orig.w + dx);
+      break;
+    }
+    case "image":
+      o.w = Math.max(min, orig.w + dx);
+      o.h = freeAspect ? Math.max(min, orig.h + dy) : Math.max(min, Math.round((o.w * orig.h) / orig.w));
+      break;
+    default:
+      o.w = Math.max(min, orig.w + dx);
+      o.h = Math.max(min, orig.h + dy);
+  }
+}
+
+function addObject(type) {
+  const o = makeObject(type, state.doc);
+  state.doc.objects.push(o);
+  select(o.id);
+  changed({ props: true });
+  if (type === "image") pickImage(o);
+}
+
+function removeSelected() {
+  const i = state.doc.objects.findIndex((o) => o.id === state.selected);
+  if (i < 0) return;
+  state.doc.objects.splice(i, 1);
+  state.selected = null;
+  changed({ props: true });
+}
+
+function duplicateSelected() {
+  const o = obj(state.selected);
+  if (!o) return;
+  const c = { ...JSON.parse(JSON.stringify(o)), id: newId(), x: o.x + 8, y: o.y + 8 };
+  state.doc.objects.push(c);
+  select(c.id);
+  changed({ props: true });
+}
+
+function moveLayer(dir) {
+  const a = state.doc.objects;
+  const i = a.findIndex((o) => o.id === state.selected);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= a.length) return;
+  [a[i], a[j]] = [a[j], a[i]];
+  changed();
+}
+
+// ------------------------------------------------------------------ 속성 패널
+function field(label, html) {
+  return `<label>${label}</label>${html}`;
+}
+const num = (prop, v, attrs = "") => `<input type="number" data-prop="${prop}" value="${v ?? 0}" ${attrs}>`;
+const chk = (prop, v) => `<input type="checkbox" data-prop="${prop}" ${v ? "checked" : ""}>`;
+const sel = (prop, v, opts) =>
+  `<select data-prop="${prop}">${opts.map(([t, val]) => `<option value="${val}" ${String(val) === String(v) ? "selected" : ""}>${t}</option>`).join("")}</select>`;
+const area = (prop, v) => `<textarea data-prop="${prop}" spellcheck="false">${escapeHtml(v ?? "")}</textarea>`;
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+const TYPE_NAMES = { text: "텍스트", qr: "QR", barcode: "바코드", image: "이미지", box: "상자/선" };
+
+function renderProps() {
+  const el = $("props");
+  const o = state.selected && obj(state.selected);
+  if (!o) { el.innerHTML = `<p class="muted">객체를 선택하세요.</p>`; return; }
+  let h = `<div class="formgrid">` + field("종류", `<span>${TYPE_NAMES[o.type]}</span>`) + field("x", num("x", o.x)) + field("y", num("y", o.y));
+  const sensitive = o.sensitive;
+  switch (o.type) {
+    case "text":
+      h += field("내용", sensitive ? `<span class="muted">(숨김)</span>` : area("text", o.text));
+      h += field("글꼴", sel("font", o.font, FONTS));
+      h += field("크기", num("size", o.size, 'min="6" max="400"'));
+      h += field("굵게", chk("bold", o.bold));
+      h += field("정렬", sel("align", o.align, [["왼쪽", "left"], ["가운데", "center"], ["오른쪽", "right"]]));
+      h += field("상자 폭", num("w", o.w, 'min="0"') + ` <span class="small muted">0 = 자동</span>`);
+      h += field("폭에 맞춤", chk("fit", o.fit) + ` <span class="small muted">상자 폭보다 길면 글자를 줄임</span>`);
+      break;
+    case "qr":
+      h += field("값", sensitive ? `<span class="muted">(숨김)</span>` : area("value", o.value));
+      h += field("크기", num("size", o.size, 'min="16"'));
+      h += field("오류 복원", sel("ecc", o.ecc, [["L (7%)", "L"], ["M (15%)", "M"], ["Q (25%)", "Q"], ["H (30%)", "H"]]));
+      break;
+    case "barcode":
+      h += field("값", area("value", o.value));
+      h += field("형식", sel("format", o.format, [["CODE128", "CODE128"], ["EAN-13", "EAN13"], ["EAN-8", "EAN8"], ["UPC-A", "UPC"], ["CODE39", "CODE39"], ["ITF-14", "ITF14"]]));
+      h += field("최대 폭", num("w", o.w, 'min="8"'));
+      h += field("높이", num("h", o.h, 'min="8"'));
+      h += field("글자 표시", chk("showText", o.showText));
+      break;
+    case "image":
+      h += field("파일", `<button data-action="pick">이미지 선택</button>`);
+      h += field("폭", num("w", o.w, 'min="8"'));
+      h += field("높이", num("h", o.h, 'min="8"'));
+      h += field("디더링", chk("dither", o.dither) + ` <span class="small muted">사진/그라데이션</span>`);
+      h += field("기준값", `<input type="range" min="10" max="245" data-prop="threshold" value="${o.threshold ?? 128}">`);
+      break;
+    case "box":
+      h += field("폭", num("w", o.w, 'min="1"'));
+      h += field("높이", num("h", o.h, 'min="1"'));
+      h += field("선 두께", num("line", o.line, 'min="1" max="40"'));
+      h += field("채우기", chk("fill", o.fill));
+      break;
+  }
+  h += `</div>`;
+  if (sensitive) h += `<p class="sens">민감 정보(PIN): 화면에 표시하지 않고, 저장/내보내기 시 값이 비워집니다.</p>`;
+  const err = state.render?.errors.get(o.id);
+  if (err) h += `<p class="sens">오류: ${escapeHtml(err)}</p>`;
+  const used = placeholders(o.text ?? o.value ?? "");
+  if (used.length) h += `<p class="hint">CSV 열: ${used.map(escapeHtml).join(", ")}</p>`;
+  h += `<div class="props-actions">
+      <button data-action="up" title="앞으로">▲</button><button data-action="down" title="뒤로">▼</button>
+      <button data-action="dup" title="복제 (Ctrl+D)">복제</button><button data-action="del" title="삭제 (Delete)">삭제</button></div>`;
+  el.innerHTML = h;
+}
+
+function initProps() {
+  const el = $("props");
+  el.addEventListener("input", (e) => {
+    const t = e.target;
+    const prop = t.dataset.prop;
+    const o = state.selected && obj(state.selected);
+    if (!prop || !o) return;
+    o[prop] = t.type === "checkbox" ? t.checked : t.type === "number" || t.type === "range" ? Number(t.value) : t.value;
+    changed();
+  });
+  el.addEventListener("click", (e) => {
+    const a = e.target.dataset?.action;
+    const o = state.selected && obj(state.selected);
+    if (!a || !o) return;
+    if (a === "del") removeSelected();
+    else if (a === "dup") duplicateSelected();
+    else if (a === "up") moveLayer(1);
+    else if (a === "down") moveLayer(-1);
+    else if (a === "pick") pickImage(o);
+  });
+}
+
+// ------------------------------------------------------------------ 이미지
+function pickImage(o) {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = "image/*";
+  input.onchange = async () => {
+    const f = input.files?.[0];
+    if (!f) return;
+    try {
+      const src = await downscaleToDataUrl(f, 1000);
+      const img = await loadImage(src);
+      const { width, height } = labelDots(state.doc);
+      const scale = Math.min((width - 32) / img.width, (height - 32) / img.height, 1);
+      o.src = src;
+      o.w = Math.max(8, Math.round(img.width * scale));
+      o.h = Math.max(8, Math.round(img.height * scale));
+      changed({ props: true });
+    } catch (e) {
+      log(e.message, true);
+    }
+  };
+  input.click();
+}
+
+/** 큰 사진은 저장 공간을 아끼기 위해 긴 변 maxSide 로 줄여 PNG data URL 로 */
+async function downscaleToDataUrl(file, maxSide) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("이미지를 읽을 수 없습니다")); i.src = url; });
+    const s = Math.min(1, maxSide / Math.max(img.width, img.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.width * s);
+    c.height = Math.round(img.height * s);
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL("image/png");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+// ------------------------------------------------------------------ UG1
+function initUg1() {
+  $("btnUg1").addEventListener("click", () => {
+    const input = $("ug1Input");
+    try {
+      const objs = ug1Objects(input.value, state.doc);
+      if (state.doc.objects.length && !confirm("지금 라벨의 객체를 지우고 우산 QR 라벨로 바꿀까요?")) return;
+      if (sizeKey() !== "40x30") log("우산 QR 라벨은 40 × 30 mm 기준으로 배치됩니다. 크기를 확인하세요.");
+      state.doc.objects = objs;
+      state.selected = null;
+      input.value = "";
+      changed({ props: true });
+      log("우산 QR 라벨을 만들었습니다. (PIN 은 저장되지 않습니다)");
+    } catch (e) {
+      log(e.message, true);
+    }
+  });
+}
+
+// ------------------------------------------------------------------ 템플릿
+function templates() { return store.get(KEY.tpl, {}); }
+
+function refreshTplList(selectName) {
+  const list = $("tplList");
+  list.innerHTML = "";
+  for (const name of Object.keys(templates()).sort()) list.add(new Option(name, name));
+  if (selectName) list.value = selectName;
+}
+
+function initTemplates() {
+  refreshTplList();
+  $("btnTplSave").addEventListener("click", () => {
+    const name = $("tplName").value.trim() || $("tplList").value;
+    if (!name) return log("템플릿 이름을 입력하세요", true);
+    const all = templates();
+    if (all[name] && !confirm(`'${name}' 을(를) 덮어쓸까요?`)) return;
+    all[name] = sanitizeForStorage(state.doc);
+    if (store.set(KEY.tpl, all)) { refreshTplList(name); log(`템플릿 저장: ${name}`); }
+  });
+  const load = () => {
+    const name = $("tplList").value;
+    const t = name && templates()[name];
+    if (!t) return;
+    try {
+      state.doc = validateDoc(JSON.parse(JSON.stringify(t)));
+      state.selected = null;
+      $("tplName").value = name;
+      syncPresetUi();
+      changed({ props: true });
+      log(`템플릿 불러옴: ${name}`);
+    } catch (e) { log(e.message, true); }
+  };
+  $("btnTplLoad").addEventListener("click", load);
+  $("tplList").addEventListener("dblclick", load);
+  $("btnTplDelete").addEventListener("click", () => {
+    const name = $("tplList").value;
+    if (!name || !confirm(`'${name}' 템플릿을 삭제할까요?`)) return;
+    const all = templates();
+    delete all[name];
+    store.set(KEY.tpl, all);
+    refreshTplList();
+  });
+  $("btnExport").addEventListener("click", () => {
+    const name = ($("tplName").value.trim() || "label").replace(/[\\/:*?"<>|]/g, "_");
+    const blob = new Blob([JSON.stringify(sanitizeForStorage(state.doc), null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${name}.x2label.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  $("btnImport").addEventListener("click", () => $("importFile").click());
+  $("importFile").addEventListener("change", async (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    try {
+      state.doc = validateDoc(JSON.parse(await f.text()));
+      state.selected = null;
+      $("tplName").value = f.name.replace(/\.x2label\.json$|\.json$/i, "");
+      syncPresetUi();
+      changed({ props: true });
+      log(`가져옴: ${f.name}`);
+    } catch (err) { log("가져오기 실패: " + err.message, true); }
+  });
+  $("btnClear").addEventListener("click", () => {
+    if (!state.doc.objects.length || !confirm("라벨의 모든 객체를 지울까요?")) return;
+    state.doc.objects = [];
+    state.selected = null;
+    changed({ props: true });
+  });
+}
+
+// ------------------------------------------------------------------ CSV
+function initCsv() {
+  $("btnCsv").addEventListener("click", () => $("csvFile").click());
+  $("csvFile").addEventListener("change", async (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    try {
+      const csv = parseCsv(await f.text());
+      if (!csv.records.length) throw new Error("데이터 행이 없습니다");
+      state.csv = csv;
+      state.rowIdx = 0;
+      $("csvInfo").textContent = `${f.name}: ${csv.records.length} 행, 열: ${csv.headers.join(", ")}`;
+      updateCsvUi();
+      changed();
+      log(`CSV 열기: ${csv.records.length} 행`);
+    } catch (err) { log("CSV 읽기 실패: " + err.message, true); }
+  });
+  $("btnCsvClear").addEventListener("click", () => {
+    state.csv = null;
+    $("csvInfo").textContent = "";
+    updateCsvUi();
+    changed();
+  });
+  $("csvPrev").addEventListener("click", () => { state.rowIdx = Math.max(0, state.rowIdx - 1); updateCsvUi(); redraw(); });
+  $("csvNext").addEventListener("click", () => { state.rowIdx = Math.min(state.csv.records.length - 1, state.rowIdx + 1); updateCsvUi(); redraw(); });
+}
+
+function updateCsvUi() {
+  const has = !!state.csv;
+  $("csvNav").hidden = !has;
+  $("csvAllWrap").hidden = !has;
+  $("btnCsvClear").disabled = !has;
+  if (has) $("csvPos").textContent = `${state.rowIdx + 1} / ${state.csv.records.length}`;
+}
+
+// ------------------------------------------------------------------ 프린터
+function setStatus(text, kind = "") {
+  const chip = $("printerStatus");
+  chip.textContent = text;
+  chip.className = "chip " + kind;
+}
+
+function updatePrinterButtons() {
+  const c = printer.connected;
+  $("btnConnect").textContent = c ? "연결 끊기" : "프린터 연결";
+  $("btnInfo").disabled = !c || state.printing;
+  $("btnPrint").disabled = !c || state.printing;
+  $("btnCalib").disabled = !c || state.printing;
+  $("btnCancel").hidden = !state.printing;
+}
+
+async function refreshInfo() {
+  try {
+    const i = await printer.info();
+    const parts = [i.status.text];
+    if (i.battery != null) parts.push(`배터리 ${i.battery}%`);
+    if (i.firmware) parts.push(i.firmware);
+    setStatus(parts.join(" · "), i.status.ok ? "ok" : "err");
+    return i;
+  } catch (e) {
+    setStatus("오류", "err");
+    log(e.message, true);
+    return null;
+  }
+}
+
+function initPrinter() {
+  if (!X2Printer.supported()) {
+    $("unsupported").hidden = false;
+    $("btnConnect").disabled = true;
+    return;
+  }
+  printer.onDisconnect = () => {
+    setStatus("연결 끊김", "err");
+    log("프린터 연결이 끊어졌습니다", true);
+    updatePrinterButtons();
+  };
+  $("btnConnect").addEventListener("click", async () => {
+    try {
+      if (printer.connected) {
+        await printer.disconnect();
+        setStatus("연결 안 됨");
+      } else {
+        setStatus("연결 중…");
+        await printer.connect();
+        log("프린터 포트를 열었습니다");
+        await refreshInfo();
+      }
+    } catch (e) {
+      setStatus("연결 안 됨", "err");
+      if (e.name !== "NotFoundError") log(`연결 실패: ${e.message}. 폰의 Marklife 앱을 종료하고 프린터 전원을 확인하세요.`, true);
+    }
+    updatePrinterButtons();
+  });
+  $("btnInfo").addEventListener("click", refreshInfo);
+  $("btnPrint").addEventListener("click", () => printLabels());
+  $("btnCalib").addEventListener("click", () => printLabels({ calibrate: true }));
+  $("btnCancel").addEventListener("click", () => { state.cancel = true; log("현재 장이 끝나면 멈춥니다"); });
+  updatePrinterButtons();
+}
+
+/** 위치 확인용 눈금 라벨 (가장자리 테두리 + 1 mm 눈금) */
+function calibrationCanvas() {
+  const { width, height } = labelDots(state.doc);
+  const c = document.createElement("canvas");
+  c.width = width; c.height = height;
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, width, 2); ctx.fillRect(0, height - 2, width, 2);
+  ctx.fillRect(0, 0, 2, height); ctx.fillRect(width - 2, 0, 2, height);
+  ctx.font = "bold 18px Arial";
+  for (let mm = 0; mm * DOTS_PER_MM <= width; mm++) {
+    const x = mm * DOTS_PER_MM, long = mm % 5 === 0;
+    ctx.fillRect(x, 0, long ? 2 : 1, long ? 32 : 14);
+    ctx.fillRect(x, height - (long ? 32 : 14), long ? 2 : 1, long ? 32 : 14);
+    if (long && mm > 0 && x < width - 12) ctx.fillText(String(mm), x - 8, 52);
+  }
+  for (let mm = 5; mm * DOTS_PER_MM < height; mm += 5) {
+    ctx.fillRect(0, mm * DOTS_PER_MM, 20, 2);
+    if (mm >= 10 && mm * DOTS_PER_MM < height - 30) ctx.fillText(String(mm), 24, mm * DOTS_PER_MM + 7);
+  }
+  ctx.fillText("TOP", width / 2 - 18, 76);
+  return c;
+}
+
+async function printLabels({ calibrate = false } = {}) {
+  if (state.printing) return;
+  const { width, height } = labelDots(state.doc);
+  const copies = Math.min(99, Math.max(1, Number($("copies").value) || 1));
+  const rows = !calibrate && state.csv && $("csvAll").checked ? state.csv.records : [currentRow()];
+
+  // 미리 모두 그려서 오류가 없는지 확인한다
+  await preloadImages(state.doc);
+  const canvases = [];
+  for (const row of rows) {
+    if (calibrate) { canvases.push(calibrationCanvas()); continue; }
+    const r = renderDoc(state.doc, { row });
+    if (r.errors.size) {
+      const [id, msg] = [...r.errors][0];
+      select(id);
+      return log(`인쇄할 수 없습니다: ${msg}`, true);
+    }
+    canvases.push(r.canvas);
+  }
+  const labels = canvases.flatMap((c) => Array(copies).fill(c));
+
+  const info = await refreshInfo();
+  if (!info?.status.ok) return log("프린터 상태가 정상이 아니라 인쇄하지 않습니다", true);
+
+  state.printing = true;
+  state.cancel = false;
+  updatePrinterButtons();
+  const prog = $("progress");
+  prog.hidden = false;
+  prog.max = labels.length;
+  prog.value = 0;
+  const { x: ox, y: oy } = offsets();
+  const dd = DENSITY_LEVELS[settings.density] ?? 8;
+  try {
+    for (let i = 0; i < labels.length; i++) {
+      if (state.cancel) { log(`취소: ${i} / ${labels.length} 장 인쇄`); break; }
+      const mask = shiftMask(canvasToMask(labels[i]), width, height, ox, oy);
+      const raster = rasterCommand(packBits(mask, width, height), height);
+      const job = buildX2Job(raster, { densityValue: dd, index: i, total: labels.length });
+      const ok = await printer.printJob(job);
+      prog.value = i + 1;
+      if (!ok) { log(`${i + 1} 번째 장: 인쇄 완료 신호가 오지 않았습니다. 용지와 프린터를 확인하세요.`, true); break; }
+      if (i === labels.length - 1) log(`인쇄 완료: ${labels.length} 장`);
+    }
+  } catch (e) {
+    log("인쇄 오류: " + e.message, true);
+  } finally {
+    state.printing = false;
+    prog.hidden = true;
+    updatePrinterButtons();
+  }
+}
+
+// ------------------------------------------------------------------ 기타 설정
+function initSettings() {
+  $("zoom").value = settings.zoom;
+  $("zoom").addEventListener("input", (e) => { settings.zoom = Number(e.target.value); saveSettings(); paint(); });
+  $("mono").addEventListener("change", (e) => { state.mono = e.target.checked; paint(); });
+  $("density").value = settings.density;
+  $("density").addEventListener("change", (e) => { settings.density = Number(e.target.value); saveSettings(); });
+  const off = () => {
+    settings.offsets[sizeKey()] = { x: Number($("offX").value) || 0, y: Number($("offY").value) || 0 };
+    saveSettings();
+  };
+  $("offX").addEventListener("change", off);
+  $("offY").addEventListener("change", off);
+  document.querySelectorAll("[data-add]").forEach((b) => b.addEventListener("click", () => addObject(b.dataset.add)));
+}
+
+// ------------------------------------------------------------------ 시작
+initPresets();
+initSettings();
+initPointer();
+initProps();
+initUg1();
+initTemplates();
+initCsv();
+initPrinter();
+redraw();
+if (typeof qrcode === "undefined" || typeof JsBarcode === "undefined") {
+  log("QR/바코드 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인하거나 README 의 오프라인 방법을 쓰세요.", true);
+}

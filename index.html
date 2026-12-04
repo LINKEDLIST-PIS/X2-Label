@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>X2 라벨</title>
+  <link rel="stylesheet" href="styles.css">
+  <!-- QR / 바코드 (고정 버전). 오프라인으로 쓰려면 README 의 "오프라인" 참고 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.11.6/JsBarcode.all.min.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <h1>X2 라벨</h1>
+  <div class="printer">
+    <button id="btnConnect" class="primary">프린터 연결</button>
+    <button id="btnInfo" disabled>상태 확인</button>
+    <span id="printerStatus" class="chip">연결 안 됨</span>
+  </div>
+</header>
+
+<div id="unsupported" class="banner" hidden>
+  이 브라우저는 Web Serial 을 지원하지 않습니다. Windows/Mac/Linux 의 <b>Chrome</b> 또는 <b>Edge</b> 로 열어 주세요.
+  (편집과 미리보기는 되지만 인쇄는 할 수 없습니다)
+</div>
+
+<main class="layout">
+  <!-- 왼쪽: 추가, UG1, 템플릿 -->
+  <aside class="panel left">
+    <section>
+      <h2>라벨 크기</h2>
+      <div class="row">
+        <select id="labelPreset"></select>
+      </div>
+      <div class="row small" id="customSize" hidden>
+        <label>가로 <input id="labelW" type="number" min="10" max="50" step="1"> mm</label>
+        <label>세로 <input id="labelH" type="number" min="10" max="200" step="1"> mm</label>
+      </div>
+    </section>
+
+    <section>
+      <h2>추가</h2>
+      <div class="grid2">
+        <button data-add="text">텍스트</button>
+        <button data-add="qr">QR</button>
+        <button data-add="barcode">바코드</button>
+        <button data-add="image">이미지</button>
+        <button data-add="box">상자/선</button>
+        <button id="btnClear" class="ghost">모두 지우기</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>우산 QR 라벨 (UG1)</h2>
+      <p class="hint">setup_ble 의 <code>QR:</code> 값. 화면에 보이지 않고, 저장/내보내기 할 때도 남지 않습니다.</p>
+      <div class="row">
+        <input id="ug1Input" type="password" placeholder="UG1:XXXXXXXXXXXX:XXXXXX" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="row"><button id="btnUg1">라벨 만들기</button></div>
+    </section>
+
+    <section>
+      <h2>템플릿</h2>
+      <div class="row"><input id="tplName" placeholder="템플릿 이름"></div>
+      <div class="row"><button id="btnTplSave">저장</button></div>
+      <div class="row"><select id="tplList" size="5"></select></div>
+      <div class="grid2">
+        <button id="btnTplLoad">불러오기</button>
+        <button id="btnTplDelete" class="ghost">삭제</button>
+        <button id="btnExport">파일로 내보내기</button>
+        <button id="btnImport">파일 가져오기</button>
+      </div>
+      <input id="importFile" type="file" accept=".json,application/json" hidden>
+    </section>
+  </aside>
+
+  <!-- 가운데: 편집 캔버스 -->
+  <section class="stage">
+    <div class="stagebar">
+      <label>확대 <input id="zoom" type="range" min="1" max="5" step="0.25"></label>
+      <label><input id="mono" type="checkbox"> 흑백 미리보기 (인쇄 결과)</label>
+      <span id="sizeInfo" class="muted"></span>
+    </div>
+    <div class="canvaswrap">
+      <canvas id="view" tabindex="0" aria-label="라벨 편집 영역"></canvas>
+    </div>
+    <p class="hint center">끌어서 이동, 오른쪽 아래 모서리로 크기 조절. 화살표 키 1 도트(Shift 8 도트), Delete 삭제, Ctrl+D 복제.</p>
+    <pre id="log" class="log" aria-live="polite"></pre>
+  </section>
+
+  <!-- 오른쪽: 속성, 인쇄, CSV -->
+  <aside class="panel right">
+    <section>
+      <h2>속성</h2>
+      <div id="props"><p class="muted">객체를 선택하세요.</p></div>
+    </section>
+
+    <section>
+      <h2>인쇄</h2>
+      <div class="formgrid">
+        <label for="density">농도</label>
+        <select id="density">
+          <option value="1">1 (연함)</option><option value="2">2</option><option value="3">3 (기본)</option>
+          <option value="4">4</option><option value="5">5 (진함)</option>
+        </select>
+        <label for="copies">매수</label>
+        <input id="copies" type="number" min="1" max="99" value="1">
+        <label for="offX">가로 보정</label>
+        <span><input id="offX" type="number" min="-40" max="40"> 도트</span>
+        <label for="offY">세로 보정</label>
+        <span><input id="offY" type="number" min="-40" max="40"> 도트</span>
+      </div>
+      <p class="hint">1 도트 = 0.125 mm. + 는 오른쪽/아래. 라벨 크기별로 저장됩니다.</p>
+      <div class="row"><button id="btnPrint" class="primary wide" disabled>인쇄</button></div>
+      <div class="row"><button id="btnCalib" class="wide" disabled>눈금 라벨 인쇄 (위치 확인)</button></div>
+      <div class="row"><button id="btnCancel" class="wide ghost" hidden>인쇄 취소</button></div>
+      <progress id="progress" max="1" value="0" hidden></progress>
+    </section>
+
+    <section>
+      <h2>CSV (여러 장)</h2>
+      <p class="hint">텍스트, QR, 바코드 값에 <code>{{열이름}}</code> 을 쓰면 행마다 바뀝니다. CSV 는 저장되지 않습니다.</p>
+      <div class="row"><button id="btnCsv">CSV 열기</button> <button id="btnCsvClear" class="ghost" disabled>닫기</button></div>
+      <input id="csvFile" type="file" accept=".csv,text/csv" hidden>
+      <div id="csvInfo" class="muted small"></div>
+      <div class="row" id="csvNav" hidden>
+        <button id="csvPrev">◀</button>
+        <span id="csvPos"></span>
+        <button id="csvNext">▶</button>
+      </div>
+      <label class="row small" id="csvAllWrap" hidden><input id="csvAll" type="checkbox" checked> 인쇄할 때 모든 행 인쇄</label>
+    </section>
+  </aside>
+</main>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

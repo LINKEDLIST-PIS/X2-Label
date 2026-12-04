@@ -1,0 +1,7 @@
+node_modules/
+.DS_Store
+.idea/
+.vscode/
+*.log
+# 개인 라벨 파일 (PIN 등 민감 정보가 들어갈 수 있음)
+*.x2label.json
