@@ -9,6 +9,8 @@ import {
 import { renderDoc, preloadImages, loadImage, canvasToMask, maskToCanvas } from "./render.js";
 
 const $ = (id) => document.getElementById(id);
+/** index.html 의 <meta name="app-version"> 과 같아야 한다 (다르면 예전 파일이 캐시된 것) */
+const APP_VERSION = "2026.12.05-7";
 const KEY = { doc: "x2lw.doc", tpl: "x2lw.templates", settings: "x2lw.settings" };
 const DEFAULT_OFFSET = { x: -2, y: 0 }; // X2 + 40x30 라벨 실측 (2026-12-05 눈금 라벨 2차 확인)
 
@@ -787,6 +789,15 @@ function initSettings() {
 }
 
 // ------------------------------------------------------------------ 시작
+function checkVersion() {
+  $("appVersion").textContent = `v${APP_VERSION}`;
+  const htmlVersion = document.querySelector('meta[name="app-version"]')?.content;
+  if (htmlVersion && htmlVersion !== APP_VERSION) {
+    log(`화면(${htmlVersion})과 코드(${APP_VERSION}) 버전이 다릅니다. 예전 파일이 남아 있으니 Ctrl+Shift+R 로 새로고침하세요.`, true);
+  }
+}
+
+checkVersion();
 initPresets();
 initSettings();
 initPointer();

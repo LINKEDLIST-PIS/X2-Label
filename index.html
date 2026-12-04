@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>X2 라벨</title>
+  <!-- 버전: js/app.js 의 APP_VERSION 과 같아야 한다. 바꿀 때 아래 script 주소의 ?v= 도 같이 바꿀 것 -->
+  <meta name="app-version" content="2026.12.05-7">
   <link rel="stylesheet" href="styles.css">
   <!-- QR / 바코드 (고정 버전). 오프라인으로 쓰려면 README 의 "오프라인" 참고 -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
@@ -11,7 +13,7 @@
 </head>
 <body>
 <header class="topbar">
-  <h1>X2 라벨</h1>
+  <h1>X2 라벨 <span id="appVersion" class="muted small"></span></h1>
   <div class="printer">
     <button id="btnConnect" class="primary">프린터 연결</button>
     <button id="btnInfo" disabled>상태 확인</button>
@@ -135,6 +137,6 @@
   </aside>
 </main>
 
-<script type="module" src="js/app.js"></script>
+<script type="module" src="js/app.js?v=2026.12.05-7"></script>
 </body>
 </html>
