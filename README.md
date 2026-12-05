@@ -40,6 +40,10 @@ GitHub Pages 같은 `https` 정적 호스팅에 올려도 그대로 동작합니
 ## 데스크톱 앱 (Windows)
 같은 편집기를 [Tauri](https://tauri.app)로 감싼 단독 실행 파일(`x2-label.exe`, 약 3.4 MB)입니다. 브라우저 선택 창 대신 **앱 안의 포트 목록**에서 프린터를 고릅니다.
 
+**받기:** [x2-label.exe (최신)](https://github.com/LINKEDLIST-PIS/X2-Label/releases/latest/download/x2-label.exe)
+- main에 push할 때마다 GitHub Actions가 다시 빌드해서 [latest 릴리스](https://github.com/LINKEDLIST-PIS/X2-Label/releases/tag/latest)의 파일을 바꿉니다.
+- 서명하지 않은 exe라 처음 실행할 때 SmartScreen 경고가 나올 수 있습니다. **추가 정보 → 실행**을 누르세요.
+
 - 목록에는 `COM6 · X2-52C8-BLE`처럼 블루투스 장치 이름이 함께 나오고, X2 프린터가 맨 위에 옵니다.
   - 인쇄에 못 쓰는 블루투스 "들어오는" 포트는 따로 표시됩니다.
 - 마지막에 쓴 포트를 기억하고, 앱을 열면 자동으로 연결합니다.

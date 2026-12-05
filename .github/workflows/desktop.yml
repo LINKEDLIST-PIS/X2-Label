@@ -1,0 +1,59 @@
+# main 에 push 할 때마다 데스크톱 앱(x2-label.exe)을 빌드해 "latest" 릴리스의 파일을 바꾼다.
+# 받는 주소(항상 최신): https://github.com/LINKEDLIST-PIS/X2-Label/releases/latest/download/x2-label.exe
+name: 데스크톱 앱 빌드
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# 연달아 push 하면 앞의 빌드는 취소하고 마지막 것만 올린다
+concurrency:
+  group: desktop-release
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 단위 테스트
+        run: npm test
+
+      - name: Rust 빌드 캐시
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: exe 빌드
+        run: npm run desktop
+
+      - name: latest 릴리스 갱신
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ver=$(sed -n 's/^const APP_VERSION = "\(.*\)";.*/\1/p' js/app.js)
+          cp src-tauri/target/release/x2-label.exe x2-label.exe
+          notes=$(printf '%s\n\n%s\n\n%s\n' \
+            "버전 ${ver} · 커밋 ${GITHUB_SHA::7}: $(git log -1 --pretty=%s)" \
+            "main 에 push 할 때마다 자동으로 다시 빌드됩니다. Windows 10/11 (WebView2) 에서 실행됩니다." \
+            "서명하지 않은 exe 라 처음 실행할 때 SmartScreen 경고가 나오면 '추가 정보 → 실행'을 누르세요.")
+          # latest 태그를 이번 커밋으로 옮긴다
+          git tag -f latest
+          git push -f origin refs/tags/latest
+          if gh release view latest >/dev/null 2>&1; then
+            gh release edit latest --title "X2 라벨 ${ver}" --notes "$notes" --latest
+          else
+            gh release create latest --title "X2 라벨 ${ver}" --notes "$notes" --latest
+          fi
+          gh release upload latest x2-label.exe --clobber
