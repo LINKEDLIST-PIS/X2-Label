@@ -11,7 +11,7 @@ import { renderDoc, preloadImages, loadImage, canvasToMask, maskToCanvas } from 
 
 const $ = (id) => document.getElementById(id);
 /** index.html 의 <meta name="app-version"> 과 같아야 한다 (다르면 예전 파일이 캐시된 것) */
-const APP_VERSION = "2026.12.05-10";
+const APP_VERSION = "2026.12.05-11";
 const KEY = { doc: "x2lw.doc", tpl: "x2lw.templates", settings: "x2lw.settings" };
 const DEFAULT_OFFSET = { x: -2, y: 0 }; // X2 + 40x30 라벨 실측 (2026-12-05 눈금 라벨 2차 확인)
 
@@ -681,6 +681,7 @@ function updatePrinterButtons() {
   // 인쇄 버튼은 끊겨 있어도 누를 수 있다 (기억한 포트로 다시 연결한 뒤 인쇄)
   $("btnPrint").disabled = busy;
   $("btnCalib").disabled = busy;
+  $("btnFeed").disabled = busy;
   $("btnCancel").hidden = !state.printing;
 }
 
@@ -792,7 +793,7 @@ function initPrinter() {
   }
   if (!DESKTOP && !X2Printer.supported()) {
     $("unsupported").hidden = false;
-    for (const id of ["btnConnect", "btnChoose", "btnPrint", "btnCalib"]) $(id).disabled = true;
+    for (const id of ["btnConnect", "btnChoose", "btnPrint", "btnCalib", "btnFeed"]) $(id).disabled = true;
     return;
   }
   printer.onDisconnect = () => {
@@ -815,6 +816,7 @@ function initPrinter() {
   $("btnInfo").addEventListener("click", refreshInfo);
   $("btnPrint").addEventListener("click", () => printLabels());
   $("btnCalib").addEventListener("click", () => printLabels({ calibrate: true }));
+  $("btnFeed").addEventListener("click", () => printLabels({ feed: true }));
   $("btnCancel").addEventListener("click", () => { state.cancel = true; log("현재 장이 끝나면 멈춥니다"); });
   updatePrinterButtons();
   // 앱을 열 때 기억한 포트로 자동 연결 (선택 창은 띄우지 않음)
@@ -864,15 +866,19 @@ function calibrationCanvas() {
   return c;
 }
 
-async function printLabels({ calibrate = false } = {}) {
+/**
+ * calibrate: 위치 확인용 눈금 라벨 한 장
+ * feed: 빈 라벨 한 장 (전원 버튼을 짧게 누른 것과 같다. X2 에는 이미지 없이 이송하는 명령이 없다)
+ */
+async function printLabels({ calibrate = false, feed = false } = {}) {
   if (state.printing) return;
   const { width, height } = labelDots(state.doc);
-  const copies = Math.min(99, Math.max(1, Number($("copies").value) || 1));
-  const rows = !calibrate && state.csv && $("csvAll").checked ? state.csv.records : [currentRow()];
+  const copies = feed ? 1 : Math.min(99, Math.max(1, Number($("copies").value) || 1));
+  const rows = feed ? [] : !calibrate && state.csv && $("csvAll").checked ? state.csv.records : [currentRow()];
 
   // 미리 모두 그려서 오류가 없는지 확인한다
-  await preloadImages(state.doc);
-  const canvases = [];
+  if (!feed) await preloadImages(state.doc);
+  const canvases = feed ? [null] : [];
   for (const row of rows) {
     if (calibrate) { canvases.push(calibrationCanvas()); continue; }
     const r = renderDoc(state.doc, { row });
@@ -902,13 +908,13 @@ async function printLabels({ calibrate = false } = {}) {
   try {
     for (let i = 0; i < labels.length; i++) {
       if (state.cancel) { log(`취소: ${i} / ${labels.length} 장 인쇄`); break; }
-      const mask = shiftMask(canvasToMask(labels[i]), width, height, ox, oy);
+      const mask = labels[i] ? shiftMask(canvasToMask(labels[i]), width, height, ox, oy) : new Uint8Array(width * height);
       const raster = rasterCommand(packBits(mask, width, height), height);
       const job = buildX2Job(raster, { densityValue: dd, index: i, total: labels.length });
       const ok = await printer.printJob(job);
       prog.value = i + 1;
       if (!ok) { log(`${i + 1} 번째 장: 인쇄 완료 신호가 오지 않았습니다. 용지와 프린터를 확인하세요.`, true); break; }
-      if (i === labels.length - 1) log(`인쇄 완료: ${labels.length} 장`);
+      if (i === labels.length - 1) log(feed ? "빈 칸 이송 완료 (다음 라벨 앞에서 멈춤)" : `인쇄 완료: ${labels.length} 장`);
     }
   } catch (e) {
     log("인쇄 오류: " + e.message, true);
