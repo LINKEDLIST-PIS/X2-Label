@@ -1,6 +1,7 @@
 // X2 라벨 편집기 화면
 import { DENSITY_LEVELS, DOTS_PER_MM, packBits, shiftMask, rasterCommand, buildX2Job } from "./protocol.js";
 import { X2Printer } from "./printer.js";
+import { TauriPrinter } from "./tauri-printer.js";
 import { parseCsv, placeholders } from "./csv.js";
 import {
   LABEL_PRESETS, MAX_WIDTH_MM, FONTS, newDoc, labelDots, makeObject, sanitizeForStorage, validateDoc,
@@ -10,7 +11,7 @@ import { renderDoc, preloadImages, loadImage, canvasToMask, maskToCanvas } from 
 
 const $ = (id) => document.getElementById(id);
 /** index.html 의 <meta name="app-version"> 과 같아야 한다 (다르면 예전 파일이 캐시된 것) */
-const APP_VERSION = "2026.12.05-9";
+const APP_VERSION = "2026.12.05-10";
 const KEY = { doc: "x2lw.doc", tpl: "x2lw.templates", settings: "x2lw.settings" };
 const DEFAULT_OFFSET = { x: -2, y: 0 }; // X2 + 40x30 라벨 실측 (2026-12-05 눈금 라벨 2차 확인)
 
@@ -21,7 +22,7 @@ const store = {
 };
 
 const settings = Object.assign(
-  { density: 3, zoom: 2, offsets: {}, alignMargin: true, clamp: true, autoConnect: true, portInfo: null },
+  { density: 3, zoom: 2, offsets: {}, alignMargin: true, clamp: true, autoConnect: true, portInfo: null, portName: null },
   store.get(KEY.settings, {}),
 );
 const saveSettings = () => store.set(KEY.settings, settings);
@@ -41,7 +42,9 @@ function loadInitialDoc() {
   try { return validateDoc(store.get(KEY.doc, null)); } catch { return newDoc(40, 30); }
 }
 
-const printer = new X2Printer();
+// 데스크톱 앱(Tauri)에서는 앱 안의 포트 목록으로, 브라우저에서는 Web Serial 로 연결한다
+const DESKTOP = TauriPrinter.supported();
+const printer = DESKTOP ? new TauriPrinter() : new X2Printer();
 
 // ------------------------------------------------------------------ 로그
 function log(msg, err = false) {
@@ -672,6 +675,8 @@ function updatePrinterButtons() {
   $("btnConnect").textContent = c ? "연결 끊기" : "프린터 연결";
   $("btnConnect").disabled = busy;
   $("btnChoose").disabled = busy;
+  $("portSelect").disabled = busy;
+  $("btnPorts").disabled = busy;
   $("btnInfo").disabled = !c || busy;
   // 인쇄 버튼은 끊겨 있어도 누를 수 있다 (기억한 포트로 다시 연결한 뒤 인쇄)
   $("btnPrint").disabled = busy;
@@ -681,6 +686,7 @@ function updatePrinterButtons() {
 
 /** 기억한 포트: 브라우저가 권한을 기억하는 포트 중 마지막에 쓴 것 (없으면 첫 번째) */
 async function rememberedPort() {
+  if (DESKTOP) return $("portSelect").value || null;
   const ports = await X2Printer.grantedPorts();
   if (!ports.length) return null;
   const want = settings.portInfo;
@@ -701,17 +707,31 @@ async function connectPrinter({ choose = false, quiet = false } = {}) {
     if (printer.connected) await printer.disconnect();
     let port = choose ? null : await rememberedPort();
     if (!port && quiet) return false;
+    if (!port && DESKTOP) {
+      log("프린터 포트가 없습니다. Windows 에서 X2 를 블루투스로 페어링한 뒤 ↻ 를 누르세요.", true);
+      return false;
+    }
     setStatus("연결 중…");
     const opened = await printer.connect(port ?? undefined); // undefined -> 선택 창
-    settings.portInfo = JSON.stringify(opened.getInfo());
+    if (DESKTOP) {
+      settings.portName = opened;
+      log(`${opened} 에 연결했습니다`);
+    } else {
+      settings.portInfo = JSON.stringify(opened.getInfo());
+      log(port ? "기억한 프린터 포트에 연결했습니다" : "프린터 포트를 열었습니다");
+    }
     saveSettings();
-    log(port ? "기억한 프린터 포트에 연결했습니다" : "프린터 포트를 열었습니다");
     await refreshInfo();
     return true;
   } catch (e) {
     setStatus("연결 안 됨", quiet ? "" : "err");
-    if (e.name === "NotFoundError") return false; // 선택 창에서 취소
-    const msg = `${quiet ? "자동 연결 실패" : "연결 실패"}: ${e.message}. 폰의 Marklife 앱을 종료하고 프린터 전원을 확인하세요.`;
+    if (e?.name === "NotFoundError") return false; // 선택 창에서 취소
+    const reason = String(e?.message ?? e).replace(/[.\s]+$/, "");
+    const busyPort = /거부|denied|in use|사용 중/i.test(reason);
+    const hint = busyPort
+      ? "다른 프로그램(브라우저의 X2 라벨 탭 등)이 이 포트를 쓰고 있습니다. 그쪽 연결을 끊고 다시 시도하세요."
+      : "폰의 Marklife 앱을 종료하고 프린터 전원을 확인하세요.";
+    const msg = `${quiet ? "자동 연결 실패" : "연결 실패"}: ${reason}. ${hint}`;
     log(msg, !quiet);
     return false;
   } finally {
@@ -735,8 +755,42 @@ async function refreshInfo() {
   }
 }
 
+/** 데스크톱 앱: 포트 목록을 다시 읽는다. 마지막에 쓴 포트, 없으면 X2 프린터를 고른다. */
+async function refreshPorts() {
+  const sel = $("portSelect");
+  let ports = [];
+  try {
+    ports = await TauriPrinter.listPorts();
+  } catch (e) {
+    log(`포트 목록을 읽지 못했습니다: ${e?.message ?? e}`, true);
+  }
+  const keep = printer.connected ? printer.portName : (sel.value || settings.portName);
+  sel.replaceChildren(...ports.map((p) => new Option(TauriPrinter.portLabel(p), p.name)));
+  if (!ports.length) sel.append(new Option("COM 포트 없음", ""));
+  const pick =
+    ports.find((p) => p.name === keep) ?? ports.find((p) => p.x2) ?? ports.find((p) => !p.incoming) ?? ports[0];
+  sel.value = pick?.name ?? "";
+}
+
 function initPrinter() {
-  if (!X2Printer.supported()) {
+  if (DESKTOP) {
+    $("btnChoose").hidden = true;
+    $("portSelect").hidden = false;
+    $("btnPorts").hidden = false;
+    $("btnPorts").addEventListener("click", refreshPorts);
+    $("portSelect").addEventListener("change", async () => {
+      const name = $("portSelect").value;
+      if (!name) return;
+      settings.portName = name;
+      saveSettings();
+      // 연결 중에 다른 포트를 고르면 그 포트로 바꿔 연결한다
+      if (printer.connected && printer.portName !== name) {
+        await printer.disconnect();
+        await connectPrinter();
+      }
+    });
+  }
+  if (!DESKTOP && !X2Printer.supported()) {
     $("unsupported").hidden = false;
     for (const id of ["btnConnect", "btnChoose", "btnPrint", "btnCalib"]) $(id).disabled = true;
     return;
@@ -764,7 +818,13 @@ function initPrinter() {
   $("btnCancel").addEventListener("click", () => { state.cancel = true; log("현재 장이 끝나면 멈춥니다"); });
   updatePrinterButtons();
   // 앱을 열 때 기억한 포트로 자동 연결 (선택 창은 띄우지 않음)
-  if (settings.autoConnect) connectPrinter({ quiet: true });
+  const ready = DESKTOP ? refreshPorts() : Promise.resolve();
+  ready.then(() => {
+    // 데스크톱: 한 번도 연결한 적 없으면 X2 로 보이는 포트에만 자동 연결
+    if (!settings.autoConnect) return;
+    if (DESKTOP && !settings.portName && !$("portSelect").selectedOptions[0]?.text.includes("X2")) return;
+    connectPrinter({ quiet: true });
+  });
 }
 
 /**

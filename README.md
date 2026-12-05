@@ -36,6 +36,21 @@ Chrome이나 Edge로 `http://localhost:8000`을 열고 **프린터 연결**을 �
 
 GitHub Pages 같은 `https` 정적 호스팅에 올려도 그대로 동작합니다. 이때도 인쇄 데이터는 브라우저와 프린터 사이에서만 오갑니다.
 
+## 데스크톱 앱 (Windows)
+같은 편집기를 [Tauri](https://tauri.app)로 감싼 단독 실행 파일(`x2-label.exe`, 약 3.4 MB)입니다. 브라우저 선택 창 대신 **앱 안의 포트 목록**에서 프린터를 고릅니다.
+
+- 목록에는 `COM6 · X2-52C8-BLE`처럼 블루투스 장치 이름이 함께 나오고, X2 프린터가 맨 위에 옵니다.
+  - 인쇄에 못 쓰는 블루투스 "들어오는" 포트는 따로 표시됩니다.
+- 마지막에 쓴 포트를 기억하고, 앱을 열면 자동으로 연결합니다.
+- 화면을 그리는 데 Windows에 들어 있는 WebView2를 씁니다.
+
+빌드 준비: [Rust](https://rustup.rs) (stable, MSVC), Visual Studio C++ 빌드 도구, Node 18 이상.
+```bash
+npm run desktop         # dist/ 준비 + cargo build --release
+# 결과: src-tauri/target/release/x2-label.exe
+```
+`tauri-cli` 없이 `cargo`만으로 빌드합니다. 설치 파일(NSIS)이 필요하면 `cargo install tauri-cli --version "^2"` 후 `src-tauri`에서 `cargo tauri build`를 실행합니다.
+
 ## 처음 쓸 때 위치 맞추기
 1. 라벨 크기를 고르고 **눈금 라벨 인쇄**를 누릅니다.
 2. **라벨 끝에서 굵은 테두리까지의 여백 네 개**를 비교합니다. 좌우가 같고 위아래가 같으면 맞는 것입니다.
@@ -56,7 +71,10 @@ npm test                # node --test (프로토콜, 1비트 변환, CSV, 템플
 | `js/csv.js` | CSV 파싱, `{{열}}` 치환 |
 | `js/app.js` | 편집기 화면 |
 
-외부 라이브러리는 cdnjs에서 고정 버전으로 불러옵니다: [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 1.4.4, [JsBarcode](https://github.com/lindell/JsBarcode) 3.11.6. 인터넷 없이 쓰려면 두 파일을 `vendor/`에 받아 두고 `index.html`의 주소를 바꾸면 됩니다.
+| `js/tauri-printer.js` | 데스크톱 앱의 포트 연결 (`X2Printer`와 같은 모양) |
+| `src-tauri/src/main.rs` | COM 포트 목록(블루투스 이름), 열기, 쓰기, 읽기 |
+
+외부 라이브러리는 고정 버전을 `vendor/`에 넣어 두었습니다(원본 cdnjs, 인터넷 없이 동작): [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 1.4.4, [JsBarcode](https://github.com/lindell/JsBarcode) 3.11.6.
 
 ## 알려진 제한
 - Web Serial을 지원하지 않는 Firefox와 Safari에서는 편집만 되고 인쇄는 안 됩니다.

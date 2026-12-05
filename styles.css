@@ -39,6 +39,7 @@ code { font-size: 12px; }
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px;
   background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; flex-wrap: wrap; }
 .printer { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.printer select { width: auto; max-width: 280px; }
 .chip { padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); font-size: 12px; color: var(--muted); }
 .chip.ok { color: var(--ok); border-color: var(--ok); }
 .chip.err { color: var(--danger); border-color: var(--danger); }

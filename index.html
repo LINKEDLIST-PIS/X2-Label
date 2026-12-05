@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>X2 라벨</title>
   <!-- 버전: js/app.js 의 APP_VERSION 과 같아야 한다. 바꿀 때 아래 script 주소의 ?v= 도 같이 바꿀 것 -->
-  <meta name="app-version" content="2026.12.05-9">
+  <meta name="app-version" content="2026.12.05-10">
   <link rel="stylesheet" href="styles.css">
-  <!-- QR / 바코드 (고정 버전). 오프라인으로 쓰려면 README 의 "오프라인" 참고 -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.11.6/JsBarcode.all.min.js"></script>
+  <!-- QR / 바코드 (고정 버전, 저장소에 포함: 인터넷 없이도 동작. 원본은 cdnjs) -->
+  <script src="vendor/qrcode-generator-1.4.4.min.js"></script>
+  <script src="vendor/JsBarcode-3.11.6.all.min.js"></script>
 </head>
 <body>
 <header class="topbar">
@@ -17,6 +17,9 @@
   <div class="printer">
     <button id="btnConnect" class="primary">프린터 연결</button>
     <button id="btnChoose" title="다른 COM 포트를 고릅니다 (브라우저 선택 창)">프린터 변경…</button>
+    <!-- 데스크톱 앱에서만 보임: 앱 안의 포트 목록 -->
+    <select id="portSelect" title="프린터 COM 포트" hidden></select>
+    <button id="btnPorts" title="포트 목록 새로 고침" hidden>↻</button>
     <button id="btnInfo" disabled>상태 확인</button>
     <span id="printerStatus" class="chip">연결 안 됨</span>
     <label class="small" title="한 번 고른 프린터 포트에 앱을 열 때 자동으로 연결합니다">
@@ -140,6 +143,6 @@
   </aside>
 </main>
 
-<script type="module" src="js/app.js?v=2026.12.05-9"></script>
+<script type="module" src="js/app.js?v=2026.12.05-10"></script>
 </body>
 </html>

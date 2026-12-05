@@ -5,6 +5,7 @@
   "description": "Marklife X2 label printer web app (Web Serial)",
   "scripts": {
     "test": "node --test \"tests/*.test.mjs\"",
-    "serve": "node serve.mjs 8000"
+    "serve": "node serve.mjs 8000",
+    "desktop": "node scripts/build-web.mjs && cargo build --release --manifest-path src-tauri/Cargo.toml"
   }
 }

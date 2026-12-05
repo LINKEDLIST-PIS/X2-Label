@@ -1,0 +1,29 @@
+[package]
+name = "x2-label"
+version = "0.1.0"
+description = "Marklife X2 label editor (desktop)"
+license = "MIT"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serialport = { version = "4", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+
+[features]
+# cargo build 만으로 dist/ 를 exe 안에 넣는다 (tauri-cli 없이 빌드)
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
