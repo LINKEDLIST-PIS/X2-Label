@@ -10,7 +10,7 @@ import { renderDoc, preloadImages, loadImage, canvasToMask, maskToCanvas } from 
 
 const $ = (id) => document.getElementById(id);
 /** index.html 의 <meta name="app-version"> 과 같아야 한다 (다르면 예전 파일이 캐시된 것) */
-const APP_VERSION = "2026.12.05-8";
+const APP_VERSION = "2026.12.05-9";
 const KEY = { doc: "x2lw.doc", tpl: "x2lw.templates", settings: "x2lw.settings" };
 const DEFAULT_OFFSET = { x: -2, y: 0 }; // X2 + 40x30 라벨 실측 (2026-12-05 눈금 라벨 2차 확인)
 
@@ -20,7 +20,10 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { log("저장 실패: " + e.message, true); return false; } },
 };
 
-const settings = Object.assign({ density: 3, zoom: 2, offsets: {}, alignMargin: true, clamp: true }, store.get(KEY.settings, {}));
+const settings = Object.assign(
+  { density: 3, zoom: 2, offsets: {}, alignMargin: true, clamp: true, autoConnect: true, portInfo: null },
+  store.get(KEY.settings, {}),
+);
 const saveSettings = () => store.set(KEY.settings, settings);
 
 const state = {
@@ -665,11 +668,56 @@ function setStatus(text, kind = "") {
 
 function updatePrinterButtons() {
   const c = printer.connected;
+  const busy = state.printing || state.connecting;
   $("btnConnect").textContent = c ? "연결 끊기" : "프린터 연결";
-  $("btnInfo").disabled = !c || state.printing;
-  $("btnPrint").disabled = !c || state.printing;
-  $("btnCalib").disabled = !c || state.printing;
+  $("btnConnect").disabled = busy;
+  $("btnChoose").disabled = busy;
+  $("btnInfo").disabled = !c || busy;
+  // 인쇄 버튼은 끊겨 있어도 누를 수 있다 (기억한 포트로 다시 연결한 뒤 인쇄)
+  $("btnPrint").disabled = busy;
+  $("btnCalib").disabled = busy;
   $("btnCancel").hidden = !state.printing;
+}
+
+/** 기억한 포트: 브라우저가 권한을 기억하는 포트 중 마지막에 쓴 것 (없으면 첫 번째) */
+async function rememberedPort() {
+  const ports = await X2Printer.grantedPorts();
+  if (!ports.length) return null;
+  const want = settings.portInfo;
+  return ports.find((p) => JSON.stringify(p.getInfo()) === want) ?? ports[0];
+}
+
+/**
+ * 프린터에 연결한다.
+ * choose: 브라우저 선택 창으로 고른다 (버튼 클릭 안에서만 가능)
+ * quiet: 기억한 포트가 없거나 실패해도 선택 창을 띄우지 않고 조용히 false
+ */
+async function connectPrinter({ choose = false, quiet = false } = {}) {
+  if (printer.connected && !choose) return true;
+  if (state.connecting) return false;
+  state.connecting = true;
+  updatePrinterButtons();
+  try {
+    if (printer.connected) await printer.disconnect();
+    let port = choose ? null : await rememberedPort();
+    if (!port && quiet) return false;
+    setStatus("연결 중…");
+    const opened = await printer.connect(port ?? undefined); // undefined -> 선택 창
+    settings.portInfo = JSON.stringify(opened.getInfo());
+    saveSettings();
+    log(port ? "기억한 프린터 포트에 연결했습니다" : "프린터 포트를 열었습니다");
+    await refreshInfo();
+    return true;
+  } catch (e) {
+    setStatus("연결 안 됨", quiet ? "" : "err");
+    if (e.name === "NotFoundError") return false; // 선택 창에서 취소
+    const msg = `${quiet ? "자동 연결 실패" : "연결 실패"}: ${e.message}. 폰의 Marklife 앱을 종료하고 프린터 전원을 확인하세요.`;
+    log(msg, !quiet);
+    return false;
+  } finally {
+    state.connecting = false;
+    updatePrinterButtons();
+  }
 }
 
 async function refreshInfo() {
@@ -690,36 +738,33 @@ async function refreshInfo() {
 function initPrinter() {
   if (!X2Printer.supported()) {
     $("unsupported").hidden = false;
-    $("btnConnect").disabled = true;
+    for (const id of ["btnConnect", "btnChoose", "btnPrint", "btnCalib"]) $(id).disabled = true;
     return;
   }
   printer.onDisconnect = () => {
     setStatus("연결 끊김", "err");
-    log("프린터 연결이 끊어졌습니다", true);
+    log("프린터 연결이 끊어졌습니다. 인쇄를 누르면 다시 연결합니다.", true);
     updatePrinterButtons();
   };
   $("btnConnect").addEventListener("click", async () => {
-    try {
-      if (printer.connected) {
-        await printer.disconnect();
-        setStatus("연결 안 됨");
-      } else {
-        setStatus("연결 중…");
-        await printer.connect();
-        log("프린터 포트를 열었습니다");
-        await refreshInfo();
-      }
-    } catch (e) {
-      setStatus("연결 안 됨", "err");
-      if (e.name !== "NotFoundError") log(`연결 실패: ${e.message}. 폰의 Marklife 앱을 종료하고 프린터 전원을 확인하세요.`, true);
+    if (printer.connected) {
+      await printer.disconnect();
+      setStatus("연결 안 됨");
+      updatePrinterButtons();
+    } else {
+      await connectPrinter(); // 기억한 포트가 없으면 선택 창
     }
-    updatePrinterButtons();
   });
+  $("btnChoose").addEventListener("click", () => connectPrinter({ choose: true }));
+  $("autoConnect").checked = settings.autoConnect;
+  $("autoConnect").addEventListener("change", (e) => { settings.autoConnect = e.target.checked; saveSettings(); });
   $("btnInfo").addEventListener("click", refreshInfo);
   $("btnPrint").addEventListener("click", () => printLabels());
   $("btnCalib").addEventListener("click", () => printLabels({ calibrate: true }));
   $("btnCancel").addEventListener("click", () => { state.cancel = true; log("현재 장이 끝나면 멈춥니다"); });
   updatePrinterButtons();
+  // 앱을 열 때 기억한 포트로 자동 연결 (선택 창은 띄우지 않음)
+  if (settings.autoConnect) connectPrinter({ quiet: true });
 }
 
 /**
@@ -780,6 +825,8 @@ async function printLabels({ calibrate = false } = {}) {
   }
   const labels = canvases.flatMap((c) => Array(copies).fill(c));
 
+  // 끊겨 있으면 기억한 포트로 다시 연결 (기억한 포트가 없으면 선택 창)
+  if (!printer.connected && !(await connectPrinter())) return log("프린터에 연결되어 있지 않아 인쇄하지 않습니다", true);
   const info = await refreshInfo();
   if (!info?.status.ok) return log("프린터 상태가 정상이 아니라 인쇄하지 않습니다", true);
 
