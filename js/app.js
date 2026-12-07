@@ -7,11 +7,11 @@ import {
   LABEL_PRESETS, MAX_WIDTH_MM, FONTS, newDoc, labelDots, makeObject, sanitizeForStorage, validateDoc,
   ug1Objects, newId, alignDelta, ALIGN_MARGIN, clampMove, growLimit, clampCoord, resizeRect, HANDLES,
 } from "./doc.js";
-import { renderDoc, preloadImages, loadImage, canvasToMask, maskToCanvas } from "./render.js";
+import { renderDoc, preloadImages, loadImage, canvasToMask, maskToCanvas, textInk } from "./render.js";
 
 const $ = (id) => document.getElementById(id);
 /** index.html 의 <meta name="app-version"> 과 같아야 한다 (다르면 예전 파일이 캐시된 것) */
-const APP_VERSION = "2026.12.05-11";
+const APP_VERSION = "2026.12.07-1";
 const KEY = { doc: "x2lw.doc", tpl: "x2lw.templates", settings: "x2lw.settings" };
 const DEFAULT_OFFSET = { x: -2, y: 0 }; // X2 + 40x30 라벨 실측 (2026-12-05 눈금 라벨 2차 확인)
 
@@ -538,7 +538,7 @@ function initUg1() {
   $("btnUg1").addEventListener("click", () => {
     const input = $("ug1Input");
     try {
-      const objs = ug1Objects(input.value, state.doc);
+      const objs = ug1Objects(input.value, state.doc, textInk);
       if (state.doc.objects.length && !confirm("지금 라벨의 객체를 지우고 우산 QR 라벨로 바꿀까요?")) return;
       if (sizeKey() !== "40x30") log("우산 QR 라벨은 40 × 30 mm 기준으로 배치됩니다. 크기를 확인하세요.");
       state.doc.objects = objs;

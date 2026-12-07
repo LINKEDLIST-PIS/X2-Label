@@ -158,27 +158,53 @@ export function parseUG1(raw) {
   return m ? { payload: m[0], mac: m[1], pin: m[2], id: m[1].slice(-6) } : null;
 }
 
-/** UG1 값으로 QR 라벨 객체들을 만든다 (QR 왼쪽, ID/PIN 오른쪽, 가장자리 2 mm 여백). 모두 sensitive. */
-export function ug1Objects(raw, doc) {
+/** UG1 문자열(23 글자, ECC M)의 QR 칸 수 (버전 2) */
+const UG1_QR_MODULES = 25;
+
+/**
+ * UG1 값으로 QR 라벨 객체들을 만든다 (QR 왼쪽, ID/PIN 오른쪽, 가장자리 2 mm 여백). 모두 sensitive.
+ * measure(o) -> {top, bottom} (o.y 기준 실제 글자 범위)를 주면 tools/make_qr.py 와 같게 세로로 배치한다.
+ */
+export function ug1Objects(raw, doc, measure = null) {
   const p = parseUG1(raw);
   if (!p) throw new Error("UG1 형식이 아닙니다. 예: UG1:884AEA72C66C:123456");
   const { width, height } = labelDots(doc);
   const m = 2 * DOTS_PER_MM;
-  const size = Math.min(height - 2 * m, Math.round(width * 0.55));
+  // QR 은 칸 크기가 정수라 o.size 보다 작게 그려진다. 실제 크기(칸 × 29)로 배치한다 (25 칸 + 여백 2 칸씩)
+  const cells = UG1_QR_MODULES + 4;
+  const cell = Math.max(1, Math.floor(Math.min(height - 2 * m, Math.round(width * 0.55)) / cells));
+  const size = cell * cells;
   const tx = m + size + 4;
   const tw = width - m - tx;
   const font = FONTS[1][1];
-  const cx = (y, text, sz, bold) => ({
-    id: newId(), type: "text", x: tx, y, w: tw, align: "center", text, size: sz, bold, font, fit: true, sensitive: true,
-  });
-  const top = Math.round((height - 168) / 2);
+  const lines = [
+    // [글자, 최대 크기, 굵게, 아래 여백] (make_qr.py 와 같은 값)
+    ["UMBRELLA", 20, true, 10],
+    ["ID", 15, false, 0],
+    [p.id, 22, true, 12],
+    ["PIN", 15, false, 0],
+    [`${p.pin.slice(0, 3)} ${p.pin.slice(3)}`, 26, true, 0],
+  ];
+  const texts = lines.map(([text, sz, bold]) => ({
+    id: newId(), type: "text", x: tx, y: 0, w: tw, align: "center", text, size: sz, bold, font, fit: true, sensitive: true,
+  }));
+  if (measure) {
+    // 줄마다 실제 글자 높이 + 4 + 아래 여백을 쌓고, 묶음 전체를 라벨 세로 가운데에 둔다
+    const inks = texts.map((o) => measure(o));
+    const total = inks.reduce((s, k, i) => s + (k.bottom - k.top) + 4 + lines[i][3], 0) - 4;
+    let y = Math.floor((height - total) / 2);
+    texts.forEach((o, i) => {
+      o.y = y - inks[i].top;
+      y += inks[i].bottom - inks[i].top + 4 + lines[i][3];
+    });
+  } else {
+    // 글자 크기를 잴 수 없을 때 (단위 테스트 등): 고정 간격
+    const top = Math.round((height - 168) / 2);
+    [0, 34, 54, 96, 118].forEach((dy, i) => (texts[i].y = top + dy));
+  }
   return [
-    { id: newId(), type: "qr", x: m, y: Math.round((height - size) / 2), size, value: p.payload, ecc: "M", sensitive: true },
-    cx(top, "UMBRELLA", 20, true),
-    cx(top + 34, "ID", 15, false),
-    cx(top + 54, p.id, 22, true),
-    cx(top + 96, "PIN", 15, false),
-    cx(top + 118, `${p.pin.slice(0, 3)} ${p.pin.slice(3)}`, 26, true),
+    { id: newId(), type: "qr", x: m, y: Math.floor((height - size) / 2), size, value: p.payload, ecc: "M", sensitive: true },
+    ...texts,
   ];
 }
 

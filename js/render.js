@@ -68,22 +68,47 @@ function drawObject(ctx, o, row) {
   return { x: o.x, y: o.y, w: 0, h: 0 };
 }
 
+/** 폭에 맞춤: 상자 폭(w)보다 넓으면 글자 크기를 줄인다 (o.size 는 최대 크기) */
+function fitText(ctx, o, lines) {
+  if (!(o.fit && o.w > 0)) return o;
+  let size = o.size;
+  for (; size > 6; size--) {
+    ctx.font = fontString({ ...o, size });
+    if (Math.max(...lines.map((l) => ctx.measureText(l).width)) <= o.w) break;
+  }
+  return { ...o, size };
+}
+
+/** 첫 줄 기준선: o.y 에서 이만큼 아래 (글꼴의 "가Ag" 높이) */
+function baselineOffset(ctx, o) {
+  const m = ctx.measureText("가Ag");
+  return Math.ceil(m.actualBoundingBoxAscent || o.size * 0.8);
+}
+
+let measureCanvas = null;
+/**
+ * 한 줄 텍스트 객체가 실제로 칠하는 세로 범위 (o.y 기준). drawText 와 같은 계산.
+ * @returns {{top: number, bottom: number}}
+ */
+export function textInk(o, text = o.text) {
+  measureCanvas ??= document.createElement("canvas");
+  const ctx = measureCanvas.getContext("2d");
+  const line = String(text ?? "");
+  o = fitText(ctx, o, [line]);
+  ctx.font = fontString(o);
+  ctx.textBaseline = "alphabetic";
+  const base = baselineOffset(ctx, o);
+  const m = ctx.measureText(line);
+  return { top: base - Math.ceil(m.actualBoundingBoxAscent), bottom: base + Math.ceil(m.actualBoundingBoxDescent) };
+}
+
 function drawText(ctx, o, text) {
   const lines = String(text).split("\n");
-  // 폭에 맞춤: 상자 폭(w)보다 넓으면 글자 크기를 줄인다 (o.size 는 최대 크기)
-  if (o.fit && o.w > 0) {
-    let size = o.size;
-    for (; size > 6; size--) {
-      ctx.font = fontString({ ...o, size });
-      if (Math.max(...lines.map((l) => ctx.measureText(l).width)) <= o.w) break;
-    }
-    o = { ...o, size };
-  }
+  o = fitText(ctx, o, lines);
   ctx.font = fontString(o);
   ctx.fillStyle = "#000";
   ctx.textBaseline = "alphabetic";
-  const m = ctx.measureText("가Ag");
-  const ascent = Math.ceil(m.actualBoundingBoxAscent || o.size * 0.8);
+  const ascent = baselineOffset(ctx, o);
   const lineH = Math.ceil(o.size * 1.15);
   let maxW = 0;
   for (const l of lines) maxW = Math.max(maxW, ctx.measureText(l).width);
