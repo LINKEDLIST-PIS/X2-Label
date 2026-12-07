@@ -54,6 +54,8 @@ GitHub Pages 같은 `https` 정적 호스팅에 올려도 그대로 동작합니
 npm run desktop         # dist/ 준비 + cargo build --release
 # 결과: src-tauri/target/release/x2-label.exe
 ```
+커밋할 때마다 exe를 자동으로 다시 빌드하려면 한 번만 `git config core.hooksPath .githooks`를 실행합니다. 웹이나 앱 파일이 바뀐 커밋이면 뒤에서 빌드하고, 결과는 `src-tauri/build.log` 마지막 줄에 남습니다(`exit 0`이면 성공). exe가 실행 중이면 덮어쓰지 못하니 앱을 닫고 커밋하세요.
+
 `tauri-cli` 없이 `cargo`만으로 빌드합니다. 설치 파일(NSIS)이 필요하면 `cargo install tauri-cli --version "^2"` 후 `src-tauri`에서 `cargo tauri build`를 실행합니다.
 
 ## 처음 쓸 때 위치 맞추기

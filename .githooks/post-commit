@@ -1,0 +1,27 @@
+#!/bin/sh
+# 커밋할 때마다 데스크톱 앱(src-tauri/target/release/x2-label.exe)을 뒤에서 다시 빌드한다.
+# 웹/앱 파일(index.html, styles.css, js/, vendor/, src-tauri/)이 바뀐 커밋만 빌드한다.
+#   켜기: git config core.hooksPath .githooks
+#   끄기: git config --unset core.hooksPath
+#   직접 실행: X2_FORCE_BUILD=1 sh .githooks/post-commit
+# 결과는 src-tauri/build.log 의 마지막 줄 ("exit 0" 이면 성공).
+# x2-label.exe 가 실행 중이면 덮어쓰지 못해 실패하니, 앱을 닫고 커밋하거나 직접 다시 실행한다.
+
+if [ -z "$X2_FORCE_BUILD" ]; then
+  changed=$(git diff-tree --no-commit-id --name-only -r HEAD | grep -E '^(index\.html|styles\.css|js/|vendor/|src-tauri/)')
+  [ -z "$changed" ] && exit 0
+fi
+
+root=$(git rev-parse --show-toplevel)
+export PATH="$HOME/.cargo/bin:$PATH"
+(
+  cd "$root" || exit 1
+  {
+    echo "== $(date '+%Y-%m-%d %H:%M:%S') $(git log -1 --pretty='%h %s')"
+    npm run desktop
+    echo "exit $?"
+  } > src-tauri/build.log 2>&1
+) < /dev/null > /dev/null 2>&1 &
+
+echo "[post-commit] 데스크톱 exe 를 뒤에서 다시 빌드합니다 (로그: src-tauri/build.log)"
+exit 0
