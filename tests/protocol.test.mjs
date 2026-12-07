@@ -63,6 +63,9 @@ test("응답 해석: 상태, 배터리, 펌웨어", () => {
   assert.deepEqual(parseStatus(Uint8Array.from([0x00])), { ok: true, text: "정상" });
   assert.equal(parseStatus(Uint8Array.from([0xff, 0x01])).text, "용지 없음");
   assert.equal(parseStatus(new Uint8Array()).text, "응답 없음");
+  // 앞 작업의 인쇄 완료(AA)가 늦게 와서 앞에 붙은 경우
+  assert.deepEqual(parseStatus(Uint8Array.from([0xaa, 0x00])), { ok: true, text: "정상" });
+  assert.equal(parseStatus(Uint8Array.from([0xaa])).text, "응답 없음");
   assert.equal(parseBattery(Uint8Array.from([0x00, 0x64])), 100);
   assert.equal(parseAscii(Uint8Array.from([0x56, 0x31, 0x2e, 0x35, 0x2e, 0x32])), "V1.5.2");
 });

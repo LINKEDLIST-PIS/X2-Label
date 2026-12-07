@@ -11,7 +11,7 @@ import { renderDoc, preloadImages, loadImage, canvasToMask, maskToCanvas, textIn
 
 const $ = (id) => document.getElementById(id);
 /** index.html 의 <meta name="app-version"> 과 같아야 한다 (다르면 예전 파일이 캐시된 것) */
-const APP_VERSION = "2026.12.07-1";
+const APP_VERSION = "2026.12.07-2";
 const KEY = { doc: "x2lw.doc", tpl: "x2lw.templates", settings: "x2lw.settings" };
 const DEFAULT_OFFSET = { x: -2, y: 0 }; // X2 + 40x30 라벨 실측 (2026-12-05 눈금 라벨 2차 확인)
 
@@ -893,8 +893,17 @@ async function printLabels({ calibrate = false, feed = false } = {}) {
 
   // 끊겨 있으면 기억한 포트로 다시 연결 (기억한 포트가 없으면 선택 창)
   if (!printer.connected && !(await connectPrinter())) return log("프린터에 연결되어 있지 않아 인쇄하지 않습니다", true);
-  const info = await refreshInfo();
-  if (!info?.status.ok) return log("프린터 상태가 정상이 아니라 인쇄하지 않습니다", true);
+  let info = await refreshInfo();
+  if (!info?.status.ok) {
+    // 막 깨어났거나 앞 작업의 응답이 늦게 온 경우가 있어 한 번 더 물어본다
+    await new Promise((r) => setTimeout(r, 500));
+    info = await refreshInfo();
+  }
+  if (!info?.status.ok) {
+    const why = info?.status.text ?? "상태 조회 실패";
+    const hint = why === "응답 없음" ? " 프린터가 꺼졌거나 잠들었을 수 있습니다. 전원 버튼을 눌러 깨운 뒤 다시 인쇄하세요." : "";
+    return log(`프린터 상태가 정상이 아니라 인쇄하지 않습니다: ${why}.${hint}`, true);
+  }
 
   state.printing = true;
   state.cancel = false;

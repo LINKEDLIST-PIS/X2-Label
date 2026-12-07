@@ -85,6 +85,10 @@ export function buildX2Job(raster, { densityValue = 8, index = 0, total = 1 } = 
 }
 
 export function parseStatus(bytes) {
+  // 앞 작업의 인쇄 완료(AA)가 늦게 와서 응답 앞에 붙는 경우가 있다
+  let i = 0;
+  while (bytes && i < bytes.length && bytes[i] === PRINT_DONE) i++;
+  bytes = bytes ? Uint8Array.from(bytes).subarray(i) : bytes;
   if (!bytes || !bytes.length) return { ok: false, text: "응답 없음" };
   if (bytes[0] === 0x00) return { ok: true, text: "정상" };
   if (bytes[0] === 0xff && bytes.length > 1) {
